@@ -161,3 +161,7 @@ changelogs are owned per app (`apps/*/docs/CHANGELOG.md`); this section is for c
 decisions.
 
 <!-- add entries below -->
+
+- 2026-12-21 - Fusion 2707.1.23 on macOS delivered a custom event even when
+  `fireCustomEvent` returned false. The callback consumes the pending selection.
+  Clearing it on that return value dropped the entire backup.

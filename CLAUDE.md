@@ -4,11 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-UltimateFusionBackup is a Fusion 360 add-in that provides comprehensive backup functionality for Fusion 360 projects. The add-in allows users to export their designs to multiple formats (F3D, F3Z, STEP) with detailed pre- and post-export reporting.
+UltimateFusionBackup exports saved Autodesk Fusion designs as F3D, STEP and STL with JSON inventory and results reports. Linked assemblies need a separate manual F3Z export.
 
 ## Development Environment
 
-This is a **Fusion 360 Python add-in** that runs directly within Autodesk Fusion 360. It cannot be tested outside of Fusion 360.
+Run `make test` for Python unit and filesystem tests. The dialog, cloud API and document operations require Fusion. See [README.md](README.md) for installation and the local and online Fusion checks.
 
 ### Testing the Add-in
 
@@ -28,12 +28,12 @@ This is a **Fusion 360 Python add-in** that runs directly within Autodesk Fusion
 UltimateFusionBackup/
 ├── UltimateFusionBackup.py       # Main entry point (run/stop)
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
+├── backup.py                      # Selection and results
+├── backup_paths.py                # Portable filenames and export integrity
+├── tests/                         # Python tests and FusionBackupCheck
 ├── commands/                      # Command modules
 │   ├── __init__.py               # Registers and manages all commands
-│   ├── backupCommand/            # Main backup functionality
-│   ├── commandDialog/            # Sample dialog command (template)
-│   ├── paletteShow/              # Sample palette command (template)
-│   └── paletteSend/              # Sample palette send command (template)
+│   └── backupCommand/            # Main backup functionality
 └── lib/
     └── fusionAddInUtils/         # Utility library
         ├── general_utils.py      # Logging and error handling
@@ -60,11 +60,11 @@ All commands follow a standard pattern (see `commands/backupCommand/entry.py`):
 1. **start()**: Creates command definition, registers it in UI, adds to toolbar
 2. **command_created()**: Builds the command dialog/UI inputs, connects event handlers
 3. **Event handlers**:
-   - `command_execute()`: Main execution logic
+   - `command_execute()` queues the selection for `run_backup()` after the command transaction ends
    - `command_input_changed()`: React to UI input changes
    - `command_validate_input()`: Validate inputs before allowing OK button
    - `command_destroy()`: Cleanup when command terminates
-4. **stop()**: Removes UI controls and command definitions
+4. **stop()** unregisters the custom event and removes UI controls and command definitions
 
 ### Event Handler Management
 
@@ -76,7 +76,7 @@ The `fusionAddInUtils` library provides critical event handler utilities:
 
 ### Backup Command Architecture
 
-The backup command (`commands/backupCommand/entry.py`) implements a three-phase process:
+The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thread.
 
 1. **Analysis Phase** (`analyze_backup_scope()`):
    - Recursively scans projects/folders to build a complete inventory
@@ -87,10 +87,9 @@ The backup command (`commands/backupCommand/entry.py`) implements a three-phase 
    - Saved as `backup_analysis_<timestamp>.json`
 
 3. **Export Phase** (`perform_backup()`):
-   - Opens each design file
-   - Exports to selected formats (F3D, F3Z, STEP)
-   - Maintains directory structure mirroring Fusion 360 organization
-   - Closes documents without saving
+   - Resolves the inventoried version and checks for open documents and unsaved edits
+   - Verifies F3D, STEP and STL outputs before moving them into the local project tree
+   - Closes only unchanged documents opened by the backup and restores the original tab when available
 
 4. **Post-Export Report** (`create_post_export_report()`):
    - Generates JSON report of export results (success/failure per file)
@@ -106,7 +105,7 @@ The backup command (`commands/backupCommand/entry.py`) implements a three-phase 
 
 ## Adding New Commands
 
-1. Duplicate an existing command folder (e.g., `commandDialog/`)
+1. Follow the registration pattern in `backupCommand/`
 2. Modify `entry.py` with your command logic
 3. Import the new command in `commands/__init__.py`:
    ```python
@@ -119,4 +118,4 @@ The backup command (`commands/backupCommand/entry.py`) implements a three-phase 
 - All command/UI element IDs must be unique - use `config.COMPANY_NAME` and `config.ADDIN_NAME` as prefixes
 - Event handlers must be kept in a list (global `_handlers` or local `local_handlers`) to prevent garbage collection
 - The Fusion 360 API requires absolute paths for file operations
-- Documents opened during export should be closed with `doc.close(False)` to avoid saving unwanted changes
+- [Document.close](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Document_close.htm) is unavailable during a command event. Use the queued custom event for document operations.

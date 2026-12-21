@@ -1,0 +1,131 @@
+# ABOUTME: Checks scope validation, nested backup paths and file outcomes.
+# ABOUTME: Exercises inventory and cancellation reports on a real filesystem.
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+import backup
+from backup import export_status, report_results, valid_selection, write_report
+from backup_paths import export_targets
+
+
+def folder(name, *children, files=()):
+    return {'name': name, 'subfolders': list(children), 'files': list(files)}
+
+
+class SelectionTests(unittest.TestCase):
+    def test_retry_rejects_a_late_event_and_runs_only_once(self):
+        request = backup.PendingBackup()
+        first = request.queue({'scope': 'all_projects'})
+        self.assertTrue(request.clear())
+        self.assertFalse(request.clear())
+        selection = {'scope': 'folder'}
+        second = request.queue(selection)
+        self.assertIsNone(request.take(first))
+        self.assertEqual(request.take(second), selection)
+        self.assertIsNone(request.take(second))
+
+    def test_incomplete_dropdown_cannot_redirect_the_selection(self):
+        ids = ['missing', 'selected']
+        self.assertIsNone(backup.selected_id(ids, 1, 0))
+        self.assertIsNone(backup.selected_id(ids, 2, -1))
+        self.assertIsNone(backup.selected_id(ids, 2, 2))
+        self.assertEqual(backup.selected_id(ids, 2, 1), 'selected')
+
+    def test_scope_needs_its_own_selection(self):
+        self.assertTrue(valid_selection('all_projects', None, None))
+        self.assertTrue(valid_selection('single_project', 'project-id', None))
+        self.assertTrue(valid_selection('folder', None, 'folder-id'))
+        self.assertFalse(valid_selection('single_project', None, 'folder-id'))
+        self.assertFalse(valid_selection('folder', 'project-id', None))
+        self.assertFalse(valid_selection('unknown', 'project-id', 'folder-id'))
+
+
+class InventoryTests(unittest.TestCase):
+    def test_nested_branches_and_versions_survive_round_trip(self):
+        left = folder('Parts', files=[{'name': 'pin', 'version_id': 'pin-left'}])
+        right = folder('Parts', files=[{'name': 'pin', 'version_id': 'pin-right'}])
+        root = folder('root', folder('Left', left), folder('Right', right))
+        project = {'name': 'Tools', 'ancestors': [], 'folders': [root]}
+        with tempfile.TemporaryDirectory() as output:
+            path = write_report(output, 'analysis', 'stamp', {'projects': [project]})
+            report = json.loads(Path(path).read_text())
+            targets = list(export_targets(report['projects'], output, 'stamp'))
+            self.assertEqual([t['version_id'] for t in targets], ['pin-left', 'pin-right'])
+            self.assertEqual([Path(t['base_path']).relative_to(output).as_posix() for t in targets],
+                             ['Tools/Left/Parts/pin_stamp', 'Tools/Right/Parts/pin_stamp'])
+
+    def test_selected_subtree_and_case_collisions(self):
+        selected = folder('Gear', files=[{'name': 'Pin'}, {'name': 'pin'}, {'name': '../pin'}])
+        project = {'name': 'Mill', 'ancestors': ['Motor', 'Gear'], 'folders': [selected]}
+        targets = list(export_targets([project, project], '/output', 'stamp'))
+        self.assertEqual(len({t['base_path'].casefold() for t in targets}), 6)
+        self.assertEqual(targets[0]['folder'], 'Motor/Gear')
+        self.assertEqual(Path(targets[0]['base_path']), Path('/output/Mill/Motor/Gear/Pin_stamp'))
+        self.assertTrue(all('..' not in Path(t['base_path']).parts for t in targets))
+
+
+class ReportTests(unittest.TestCase):
+    def test_linked_designs_are_identifiable_even_when_exchange_files_succeed(self):
+        entries = [
+            {'status': 'partial_success', 'formats': {
+                'f3d': {'success': False, 'requires_f3z': True}, 'step': {'success': True}
+            }},
+            {'status': 'failed', 'formats': {'f3d': {'success': False, 'error': 'disk full'}}}
+        ]
+        report = report_results('stamp', 2, entries)
+        self.assertEqual(report['total_requires_f3z'], 1)
+        self.assertEqual(report['status'], 'incomplete')
+
+    def test_failed_report_write_preserves_existing_files(self):
+        with tempfile.TemporaryDirectory() as output:
+            path = Path(output) / 'backup_results_stamp.json'
+            path.write_text('original')
+            sibling = path.with_suffix('.json.tmp')
+            sibling.write_text('another write')
+            with self.assertRaises(TypeError):
+                write_report(output, 'results', 'stamp', {'invalid': object()})
+            self.assertEqual(path.read_text(), 'original')
+            self.assertEqual(sibling.read_text(), 'another write')
+            self.assertCountEqual(Path(output).iterdir(), [path, sibling])
+
+    def test_scan_or_close_errors_make_a_run_incomplete(self):
+        self.assertEqual(report_results('stamp', 0, [], errors=['no access'])['status'], 'incomplete')
+        entries = [{'status': 'success', 'close_error': 'document still open'}]
+        self.assertEqual(report_results('stamp', 1, entries)['status'], 'incomplete')
+        entries[0]['close_error'] = ''
+        self.assertEqual(report_results('stamp', 1, entries)['status'], 'incomplete')
+
+    def test_every_requested_format_must_succeed(self):
+        outcomes = {'f3d': {'success': True}, 'step': {'success': True}}
+        self.assertEqual(export_status(outcomes), 'success')
+        outcomes['step'] = {'success': False, 'error': 'disk full'}
+        self.assertEqual(export_status(outcomes), 'partial_success')
+        outcomes['f3d'] = {'success': False, 'error': 'linked design'}
+        self.assertEqual(export_status(outcomes), 'failed')
+        self.assertEqual(export_status({}), 'failed')
+
+    def test_cancellation_keeps_completed_work_and_counts_pending_files(self):
+        entries = [{'status': s} for s in ('success', 'partial_success', 'failed', 'skipped')]
+        results = report_results('stamp', 7, entries, cancelled=True)
+        with tempfile.TemporaryDirectory() as output:
+            path = write_report(output, 'results', 'stamp', results)
+            saved = json.loads(Path(path).read_text())
+            self.assertEqual(saved['exports'], entries)
+            self.assertEqual(saved['total_unprocessed'], 3)
+            self.assertEqual(saved['total_successful'], 1)
+            self.assertEqual(saved['total_partial'], 1)
+            self.assertEqual(saved['total_failed'], 1)
+            self.assertEqual(saved['total_skipped'], 1)
+            self.assertEqual(saved['status'], 'cancelled')
+            self.assertEqual(os.listdir(output), ['backup_results_stamp.json'])
+
+    def test_incomplete_and_empty_runs_are_distinct_from_success(self):
+        for status in ('failed', 'partial_success', 'skipped'):
+            with self.subTest(status=status):
+                self.assertEqual(report_results('stamp', 1, [{'status': status}])['status'], 'incomplete')
+        self.assertEqual(report_results('stamp', 0, [])['status'], 'empty')
+        self.assertEqual(report_results('stamp', 1, [])['status'], 'incomplete')
+        self.assertEqual(report_results('stamp', 1, [{'status': 'success'}])['status'], 'complete')

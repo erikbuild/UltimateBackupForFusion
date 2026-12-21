@@ -1,0 +1,9 @@
+{
+    "autodeskProduct": "Fusion",
+    "type": "script",
+    "scriptType": "python",
+    "description": {
+        "": "Export a temporary solid and verify the backup in Fusion."
+    },
+    "supportedOS": "windows|mac"
+}
