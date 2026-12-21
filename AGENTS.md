@@ -1,6 +1,6 @@
-# Ultimate Fusion Backup
+# Ultimate Backup for Fusion
 
-Ultimate Fusion Backup runs inside Autodesk Fusion on macOS and Windows. It exports
+Ultimate Backup for Fusion runs inside Autodesk Fusion on macOS and Windows. It exports
 designs from selected projects or folders as F3D, F3Z, STEP, or STL files and writes
 JSON reports before and after export.
 
@@ -8,9 +8,9 @@ JSON reports before and after export.
 
 | path | app | stack | role |
 |---|---|---|---|
-| `.` | Ultimate Fusion Backup | Python, Fusion API | registers the backup command through `UltimateFusionBackup.py` |
+| `.` | Ultimate Backup for Fusion | Python, Fusion API | registers the backup command through `UltimateBackupForFusion.py` |
 
-Fusion loads `UltimateFusionBackup.manifest` from the add-in folder and supplies
+Fusion loads `UltimateBackupForFusion.manifest` from the add-in folder and supplies
 the `adsk` modules. Use the installation and usage steps in [README.md](README.md)
 to test the command in Fusion. The root [CLAUDE.md](CLAUDE.md) describes the add-in
 lifecycle and event handler conventions.

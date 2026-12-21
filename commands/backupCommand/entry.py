@@ -16,7 +16,7 @@ ui = app.userInterface
 
 # Command identity information
 CMD_ID = f'{config.COMPANY_NAME}_{config.ADDIN_NAME}_backupCmd'
-CMD_NAME = 'Ultimate Fusion Backup'
+CMD_NAME = 'Ultimate Backup for Fusion'
 BACKUP_EVENT = f'{CMD_ID}_export'
 SCOPES = ('all_projects', 'single_project', 'folder')
 FORMATS = ('fusion', 'step', 'stl')
@@ -319,7 +319,7 @@ def execute_backup(backup_settings):
 
     try:
         # Phase 1: Analyze and create pre-export report
-        progressDialog.show('Ultimate Fusion Backup', 'Analyzing files...', 0, 100, 0)
+        progressDialog.show(CMD_NAME, 'Analyzing files...', 0, 100, 0)
 
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         output_folder = backup_paths.create_run(backup_settings['output_dir'], timestamp)
@@ -682,7 +682,7 @@ def export_assembly(doc, version_id, temporary, progress):
         adsk.doEvents()
         return progress.wasCancelled
 
-    with tempfile.TemporaryDirectory(prefix='FusionBackup-') as directory:
+    with tempfile.TemporaryDirectory(prefix='UltimateBackupForFusion-') as directory:
         progress.message = f'Waiting for Fusion to package {doc.name} as F3Z...'
         if cancelled():
             raise backup_paths.ArchiveCancelled('Cancelled before requesting F3Z.')

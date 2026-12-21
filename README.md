@@ -1,22 +1,24 @@
-# Ultimate Fusion Backup
+# Ultimate Backup for Fusion
 
 Export saved Autodesk Fusion designs to a local directory on macOS or Windows. Each run records the cloud versions it found, then reports which files it verified and which still need attention.
 
-[Changelog](docs/CHANGELOG.md) · [Add-in manifest](UltimateFusionBackup.manifest) · [Development notes](CLAUDE.md)
+[Changelog](docs/CHANGELOG.md) · [Add-in manifest](UltimateBackupForFusion.manifest) · [Development notes](CLAUDE.md)
 
 ## installation
 
 Use an up-to-date Autodesk Fusion with the [cloud folder picker](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_CloudFolderDialog.htm) and its bundled Python. Sign in and select the hub you want to back up.
 
-1. Copy the contents of this checkout into a folder named `UltimateFusionBackup` in the appropriate add-ins directory. The folder name must match `UltimateFusionBackup.py` and `UltimateFusionBackup.manifest`. Both files belong directly inside it.
+If you already have this add-in installed under a different name, stop it in **Scripts and Add-Ins** and move its folder outside the add-ins directory before installing. Recheck **Run on Startup** after the rename.
+
+1. Copy the contents of this checkout into a folder named `UltimateBackupForFusion` in the appropriate add-ins directory. The folder name must match `UltimateBackupForFusion.py` and `UltimateBackupForFusion.manifest`. Both files belong directly inside it.
 
    | system | add-ins directory |
    |---|---|
    | macOS | `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/` |
    | Windows | `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\` |
 
-2. Open **Scripts and Add-Ins** in Fusion. Under **Add-Ins**, select **UltimateFusionBackup** and click **Run**. **Run on Startup** is optional.
-3. In the Design workspace, find **Ultimate Fusion Backup** in the utilities panel alongside **Scripts and Add-Ins**.
+2. Open **Scripts and Add-Ins** in Fusion. Under **Add-Ins**, select **UltimateBackupForFusion** and click **Run**. **Run on Startup** is optional.
+3. In the Design workspace, find **Ultimate Backup for Fusion** in the utilities panel alongside **Scripts and Add-Ins**.
 
 ## run a backup
 
@@ -76,24 +78,24 @@ The add-in exports the saved version identified during the scan. If a different 
 |---|---|
 | `make test` or `python3 -m unittest discover -s tests -v` | Run unit and filesystem integration tests outside Fusion |
 | `make preflight` | Run the repository audits |
-| Add `tests/FusionBackupCheck` under **Scripts** in Fusion and click **Run** | Export a temporary solid in all three formats, reimport the F3D and check its volume |
+| Add `tests/UltimateBackupForFusionCheck` under **Scripts** in Fusion and click **Run** | Export a temporary solid in all three formats, reimport the F3D and check its volume |
 | Set `DEBUG = True` in `config.py` and restart the add-in | View details in the Text Commands window |
 
-The Fusion check logs a pass or failure and the location of `FusionBackupCheck.json` in the system temporary directory. For the optional online test, select Python in **Text Commands** and substitute the absolute path to the checkout below. This scans an Autodesk sample folder, tests export with the sample closed and open, and checks that a separate unsaved sketch survives.
+The Fusion check logs a pass or failure and the location of `UltimateBackupForFusionCheck.json` in the system temporary directory. For the optional online test, select Python in **Text Commands** and substitute the absolute path to the checkout below. This scans an Autodesk sample folder, tests export with the sample closed and open, and checks that a separate unsaved sketch survives.
 
 ```python
-import runpy; runpy.run_path('/path/to/tests/FusionBackupCheck/FusionBackupCheck.py')['run']('cloud')
+import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['run']('cloud')
 ```
 
 To test linked backups, open a saved assembly without unsaved edits and run this in the Python console. The test requests a real cloud export, verifies its links and checks that a blocked F3Z path preserves an existing file and allows STEP to succeed. It leaves the assembly open.
 
 ```python
-import runpy; runpy.run_path('/path/to/tests/FusionBackupCheck/FusionBackupCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
+import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
 ```
 
 | path | purpose |
 |---|---|
-| `UltimateFusionBackup.py` | start and stop the add-in |
+| `UltimateBackupForFusion.py` | start and stop the add-in |
 | `commands/backupCommand/entry.py` | Fusion dialog, cloud inventory and document lifecycle |
 | `backup.py` | scope validation, outcome totals and JSON reports |
 | `backup_paths.py` | local file naming and export checks |

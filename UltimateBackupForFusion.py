@@ -1,3 +1,5 @@
+# ABOUTME: Starts and stops Ultimate Backup for Fusion.
+# ABOUTME: Registers the backup command and clears its event handlers on shutdown.
 # Assuming you have not changed the general structure of the template no modification is needed in this file.
 from . import commands
 from .lib import fusionAddInUtils as futil

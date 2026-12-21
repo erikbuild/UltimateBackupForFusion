@@ -19,14 +19,15 @@ import adsk.fusion
 def backup_command():
     """Load the checkout without sharing modules with a running add-in."""
     root = Path(__file__).resolve().parents[2]
-    name = '_FusionBackupCheckAddin'
+    name = '_UltimateBackupForFusionCheckAddin'
     spec = importlib.util.spec_from_file_location(
-        name, root / 'UltimateFusionBackup.py', submodule_search_locations=[str(root)]
+        name, root / 'UltimateBackupForFusion.py', submodule_search_locations=[str(root)]
     )
     package = importlib.util.module_from_spec(spec)
     try:
         sys.modules[name] = package
         spec.loader.exec_module(package)
+        TestCase().assertEqual(package.commands.backupCommand.CMD_NAME, 'Ultimate Backup for Fusion')
         yield package.commands.backupCommand
     finally:
         for key in list(sys.modules):
@@ -318,7 +319,7 @@ def check_linked_design(sample, require_nested=False):
 def run(context):
     app = adsk.core.Application.get()
     original = app.activeDocument
-    report = Path(tempfile.gettempdir()) / 'FusionBackupCheck.json'
+    report = Path(tempfile.gettempdir()) / 'UltimateBackupForFusionCheck.json'
     result = {'passed': False, 'sizes': {}}
     try:
         with ExitStack() as stack:
@@ -335,4 +336,4 @@ def run(context):
         result['traceback'] = traceback.format_exc()
     report.write_text(json.dumps(result, indent=2), encoding='utf-8')
     outcome = 'PASS' if result['passed'] else 'FAIL'
-    app.log(f'FusionBackupCheck {outcome} - {report}')
+    app.log(f'UltimateBackupForFusionCheck {outcome} - {report}')

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-UltimateFusionBackup exports saved Autodesk Fusion designs as F3D or F3Z, STEP and STL with JSON inventory and results reports. A failed F3Z check flags the assembly for manual export.
+Ultimate Backup for Fusion exports saved Autodesk Fusion designs as F3D or F3Z, STEP and STL with JSON inventory and results reports. A failed F3Z check flags the assembly for manual export.
 
 ## Development Environment
 
@@ -25,13 +25,13 @@ Run `make test` for Python unit and filesystem tests. The dialog, cloud API and 
 ### Project Structure
 
 ```
-UltimateFusionBackup/
-├── UltimateFusionBackup.py       # Main entry point (run/stop)
+UltimateBackupForFusion/
+├── UltimateBackupForFusion.py       # Main entry point (run/stop)
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
 ├── backup.py                      # Selection and results
 ├── backup_paths.py                # Portable filenames and export integrity
 ├── assembly_archive.py            # Linked assembly validation
-├── tests/                         # Python tests and FusionBackupCheck
+├── tests/                         # Python tests and UltimateBackupForFusionCheck
 ├── commands/                      # Command modules
 │   ├── __init__.py               # Registers and manages all commands
 │   └── backupCommand/            # Main backup functionality
@@ -45,11 +45,11 @@ UltimateFusionBackup/
 
 ### Add-in Lifecycle
 
-1. **Startup** (`UltimateFusionBackup.py:run()`):
+1. **Startup** (`UltimateBackupForFusion.py:run()`):
    - Calls `commands.start()` which invokes `start()` in each command module
    - Each command registers UI elements and event handlers
 
-2. **Shutdown** (`UltimateFusionBackup.py:stop()`):
+2. **Shutdown** (`UltimateBackupForFusion.py:stop()`):
    - Calls `futil.clear_handlers()` to remove all global event handlers
    - Calls `commands.stop()` which invokes `stop()` in each command module
    - Each command cleans up UI elements
