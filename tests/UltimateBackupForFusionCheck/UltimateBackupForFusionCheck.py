@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import math
+import struct
 import sys
 import tempfile
 import traceback
@@ -66,6 +67,25 @@ def check_ribbon(running=True):
     print('PASS - Run Backup on Utilities')
 
 
+def check_format_dialog(inputs, additional=()):
+    """Check the visible choices and retained selection after collapsing More formats."""
+    check = TestCase()
+    primary = inputs.itemById('format_group')
+    more = inputs.itemById('more_formats')
+    check.assertTrue(primary.isExpanded)
+    check.assertFalse(more.isExpanded)
+    check.assertEqual([(i.id, i.value) for i in primary.children],
+                      [('format_fusion', True), ('format_step242', True), ('format_step', False)])
+    check.assertEqual(more.children.count, 12)
+    check.assertEqual([i.id for i in more.children if i.value], ['format_' + name for name in additional])
+    summary = inputs.itemById('more_selected')
+    check.assertIsNotNone(summary)
+    check.assertEqual(summary.isVisible, bool(additional))
+    for name in additional:
+        check.assertIn(name.upper(), summary.text)
+    print('PASS - backup format selection')
+
+
 def check_blocked_start():
     """Reserve the command ID and check that a refused start leaves no empty group."""
     check_ribbon(running=False)
@@ -96,18 +116,21 @@ def check_files(base, formats, exports):
     check = TestCase()
     check.assertCountEqual(exports, formats)
     sizes = {}
+    suffix = {'step': '.AP214.step', 'step242': '.AP242.step', 'iges': '.igs', 'obj': '_OBJ/mesh.obj'}
     for extension in formats:
         output = exports[extension]
         check.assertTrue(output['success'], output)
-        path = base.with_suffix('.' + extension)
+        path = Path(str(base) + suffix.get(extension, '.' + extension))
         check.assertEqual(Path(output['path']), path)
         sizes[extension] = path.stat().st_size
         check.assertGreater(sizes[extension], 0)
         check.assertEqual(output['bytes'], sizes[extension])
 
-    step = base.with_suffix('.step').read_bytes().strip()
-    check.assertTrue(step.startswith(b'ISO-10303-21;'))
-    check.assertTrue(step.endswith(b'END-ISO-10303-21;'))
+    for name, schema in [('step', b'AUTOMOTIVE_DESIGN'), ('step242', b'AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF')]:
+        if name in formats:
+            with Path(exports[name]['path']).open('rb') as stream:
+                header = stream.read(65536).split(b'ENDSEC;')[0]
+            check.assertIn(schema, header)
     return sizes
 
 
@@ -117,6 +140,7 @@ def check_exports(app, entry, result):
         source = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
         documents.callback(close_fixture, source)
         design = adsk.fusion.Design.cast(source.products.itemByProductType('DesignProductType'))
+        design.fusionUnitsManager.distanceDisplayUnits = adsk.fusion.DistanceUnits.MillimeterDistanceUnits
         root = design.rootComponent
         sketch = root.sketches.add(root.xYConstructionPlane)
         sketch.sketchCurves.sketchLines.addTwoPointRectangle(
@@ -127,24 +151,40 @@ def check_exports(app, entry, result):
             adsk.fusion.FeatureOperations.NewBodyFeatureOperation
         )
 
-        base = Path(folder) / 'Test solid'
-        formats = ['f3d', 'step', 'stl']
+        base = Path(folder) / 'Test solid.1'
+        formats = ['f3d', 'step242', 'step', '3mf', 'iges', 'obj', 'sat', 'smt', 'stl', 'usdz']
         exports = entry.export_design(design, str(base), formats)
+        check.assertEqual({key: value for key, value in exports.items() if not value['success']}, {})
         result['sizes'] = check_files(base, formats, exports)
-        stl = base.with_suffix('.stl').read_bytes()
+        mesh = Path(exports['obj']['path'])
+        check.assertIn(b'mtllib mesh.mtl', mesh.read_bytes())
+        check.assertIn(b'newmtl', mesh.with_suffix('.mtl').read_bytes())
+        stl = Path(exports['stl']['path']).read_bytes()
         triangles = int.from_bytes(stl[80:84], 'little')
         check.assertGreater(triangles, 0)
         check.assertEqual(len(stl), 84 + 50 * triangles)
+        obj_points = [tuple(map(float, line.split()[1:4])) for line in mesh.read_text().splitlines()
+                      if line.startswith('v ')]
+        stl_points = [struct.unpack_from('<3f', stl, face + offset)
+                      for face in range(84, len(stl), 50) for offset in (12, 24, 36)]
+        result['mesh_extents_mm'] = {}
+        for name, points in [('obj', obj_points), ('stl', stl_points)]:
+            extents = [max(axis) - min(axis) for axis in zip(*points)]
+            result['mesh_extents_mm'][name] = extents
+            check.assertEqual(extents, [10.0, 20.0, 30.0], name)
 
-        options = app.importManager.createFusionArchiveImportOptions(str(base.with_suffix('.f3d')))
-        restored = app.importManager.importToNewDocument(options)
-        check.assertIsNotNone(restored)
-        documents.callback(close_fixture, restored)
-        restored_design = adsk.fusion.Design.cast(restored.products.itemByProductType('DesignProductType'))
-        bodies = restored_design.rootComponent.bRepBodies
-        check.assertEqual(bodies.count, 1)
-        result['volume_cm3'] = bodies.item(0).volume
-        check.assertTrue(math.isclose(result['volume_cm3'], 6.0, rel_tol=1e-6), result)
+        result['volume_cm3'] = {}
+        for name in ('f3d', 'step242', 'step'):
+            factory = (app.importManager.createFusionArchiveImportOptions if name == 'f3d'
+                       else app.importManager.createSTEPImportOptions)
+            restored = app.importManager.importToNewDocument(factory(exports[name]['path']))
+            check.assertIsNotNone(restored)
+            documents.callback(close_fixture, restored)
+            restored_design = adsk.fusion.Design.cast(restored.products.itemByProductType('DesignProductType'))
+            bodies = [body for component in restored_design.allComponents for body in component.bRepBodies]
+            check.assertEqual(len(bodies), 1, name)
+            result['volume_cm3'][name] = bodies[0].volume
+            check.assertTrue(math.isclose(bodies[0].volume, 6.0, rel_tol=1e-6), result)
 
 
 def select_sample(inventory, sample):
@@ -208,7 +248,7 @@ def check_cloud_design(app, entry, result):
 
     def export(directory):
         directory.mkdir()
-        run_settings = {**settings, 'directory': str(directory), 'formats': ['fusion', 'step']}
+        run_settings = {**settings, 'directory': str(directory), 'formats': ['fusion', 'step242', 'step']}
         check.assertEqual(app.activeDocument, original)
         progress.show('Checking sample backup', 'Exporting Autodesk sample', 0, 100)
         try:
@@ -232,7 +272,7 @@ def check_cloud_design(app, entry, result):
         check.assertEqual(outcome['project'], sample.parentProject.name)
         check.assertEqual(outcome['folder'], '/'.join(project['ancestors']))
         base = directory.joinpath(sample.parentProject.name, *project['ancestors'], f'{sample.name}_check')
-        result['sizes'][directory.name] = check_files(base, ['f3d', 'step'], outcome['formats'])
+        result['sizes'][directory.name] = check_files(base, ['f3d', 'step242', 'step'], outcome['formats'])
 
     with tempfile.TemporaryDirectory() as destination, ExitStack() as documents:
         if existing is None:
@@ -246,10 +286,59 @@ def check_cloud_design(app, entry, result):
         check.assertEqual(existing.dataFile.versionId, sample.versionId)
         before = list(app.documents)
         export(Path(destination) / 'open')
+        target, = entry.backup_paths.export_targets(inventory['projects'], destination, 'paused')
+        progress.show('Checking local recovery', 'Exporting while online jobs are paused', 0, 100)
+        try:
+            outcome = entry.export_file(target, ['fusion', 'dwg'], progress, cloud_paused=True)
+        finally:
+            progress.hide()
+        check.assertEqual(outcome['status'], 'partial_success', outcome)
+        check.assertIn('Job Status', outcome['formats']['dwg']['error'])
+        check.assertEqual(app.activeDocument, original)
+        result['sizes']['paused'] = check_files(target['base_path'], ['f3d'], {'f3d': outcome['formats']['f3d']})
         check.assertTrue(existing.isValid)
         check.assertFalse(existing.isModified)
         check.assertCountEqual(list(app.documents), before)
     check.assertFalse(any(doc.isValid and doc not in initial and doc.isSaved for doc in app.documents))
+
+
+def check_all_formats(sample):
+    """Run all local and cloud conversions on one saved standalone part."""
+    check = TestCase()
+    app = adsk.core.Application.get()
+    check.assertFalse(sample.hasChildReferences)
+    check.assertTrue(sample.isComplete)
+    check.assertEqual(sample.versionId, sample.latestVersion.versionId)
+    progress = app.userInterface.createProgressDialog()
+    initial = list(app.documents)
+    original = app.activeDocument
+    with backup_command() as entry, tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+        settings = {
+            'scope': 'folder', 'selected_folder': sample.parentFolder.id, 'timestamp': 'check',
+            'hub_id': app.data.activeHub.id, 'directory': directory, 'formats': list(entry.FORMATS)
+        }
+        progress.show('Checking all formats', 'Reading the selected folder', 0, 100)
+        stack.callback(progress.hide)
+        inventory = entry.analyze_backup_scope(list(entry.selected_roots(settings)), 'check', progress)
+        check.assertEqual(inventory['errors'], [])
+        select_sample(inventory, sample)
+        analysis = entry.create_pre_export_report(inventory, settings)
+        check.assertEqual(len(json.loads(Path(analysis).read_text(encoding='utf-8'))['selected_formats']), 15)
+        report = entry.perform_backup(inventory, settings, progress)
+        result = entry.create_post_export_report(report, settings)
+        check.assertEqual(json.loads(Path(result).read_text(encoding='utf-8')), report)
+        check.assertEqual(report['status'], 'complete', report)
+        outcome, = report['exports']
+        check.assertEqual(outcome['version_id'], sample.versionId)
+        formats = ['f3d', 'step242', 'step', '3mf', 'ipt', 'dwg', 'dxf', 'fbx', 'iges',
+                   'obj', 'sat', 'skp', 'smt', 'stl', 'usdz']
+        base = Path(outcome['formats']['f3d']['path']).with_suffix('')
+        sizes = check_files(base, formats, outcome['formats'])
+        if original and original.isValid:
+            check.assertEqual(app.activeDocument, original)
+        check.assertFalse(any(doc not in initial and doc.isSaved for doc in app.documents))
+    print('PASS - all 15 formats')
+    return sizes
 
 
 @contextmanager
@@ -321,7 +410,8 @@ def check_linked_design(sample, require_nested=False):
         outcome, = report['exports']
         check.assertEqual(outcome['version_id'], sample.versionId)
         archive, = Path(directory).rglob('*.f3z')
-        check_files(archive, ['f3z', 'step'], outcome['formats'])
+        base = archive.with_suffix('')
+        check_files(base, ['f3z', 'step'], outcome['formats'])
         check.assertFalse(list(Path(directory).rglob('*.f3d')))
         with ZipFile(archive) as package:
             check.assertIsNone(package.testzip())
@@ -344,7 +434,7 @@ def check_linked_design(sample, require_nested=False):
                 check.assertTrue(name.endswith('.f3d'))
                 check.assertGreater(package.getinfo(name).file_size, 0)
 
-        archive.with_suffix('.step').unlink()
+        Path(outcome['formats']['step']['path']).unlink()
         archive.write_bytes(b'occupied')
         report = entry.perform_backup(inventory, settings, progress)
         check.assertEqual(app.activeDocument, original)
@@ -359,7 +449,7 @@ def check_linked_design(sample, require_nested=False):
         check.assertTrue(failure['requires_f3z'])
         check.assertIn('already exists', failure['error'])
         check.assertIn('File > Export', failure['error'])
-        check_files(archive, ['step'], {'step': outcome['formats']['step']})
+        check_files(base, ['step'], {'step': outcome['formats']['step']})
 
 
 def run(context):

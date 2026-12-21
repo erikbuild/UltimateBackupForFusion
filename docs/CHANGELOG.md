@@ -3,6 +3,7 @@
 ## 2026-12-21
 
 ### added
+- The backup dialog offers all 15 Fusion design export choices. Fusion archive and STEP AP242 start checked. STEP AP214 has its own checkbox and filename. Expand **More formats** for the other 12 choices.
 - backup: the Fusion archive option automatically downloads and verifies F3Z packages for linked assemblies and flags any that still need manual export.
 
 ### changed

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Ultimate Backup for Fusion exports saved Autodesk Fusion designs as F3D or F3Z, STEP and STL with JSON inventory and results reports. A failed F3Z check flags the assembly for manual export.
+Ultimate Backup for Fusion offers 15 design export choices and writes JSON inventory and results reports. The Fusion archive and STEP AP242 are selected by default. A failed F3Z check flags the assembly for manual export.
 
 ## Development Environment
 
@@ -30,6 +30,9 @@ UltimateBackupForFusion/
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
 ├── backup.py                      # Selection and results
 ├── backup_paths.py                # Portable filenames and export integrity
+├── export_formats.py              # Format choices and output suffixes
+├── export_checks.py               # Protocol, header and archive validation
+├── cloud_export.py                # Online conversion requests and downloads
 ├── assembly_archive.py            # Linked assembly validation
 ├── tests/                         # Python tests and UltimateBackupForFusionCheck
 ├── commands/                      # Command modules
@@ -90,7 +93,8 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
 3. **Export Phase** (`perform_backup()`):
    - Resolves the inventoried version and checks for open documents and unsaved edits
    - Maps the Fusion archive selection to F3D for standalone designs and F3Z for linked assemblies
-   - Sends one F3Z request at a time for the active saved document and processes Fusion events while waiting
+   - Selects AP242 and AP214 explicitly and checks the exported schema before publishing either STEP file
+   - Requests online exports one at a time and processes Fusion events while waiting. A download timeout defers further online jobs and allows local exports to continue
    - Verifies each export before moving it into the local project tree
    - Closes only unchanged documents opened by the backup and restores the original tab when available
 

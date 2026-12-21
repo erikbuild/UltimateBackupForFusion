@@ -56,15 +56,37 @@ def unique_name(name: str, used: set[str]) -> str:
             return candidate
 
 
+def check_command_path(path):
+    path = Path(path)
+    if not path.is_absolute() or '..' in path.parts or '"' in str(path) or not str(path).isprintable():
+        raise ValueError('Invalid Fusion export directory or filename.')
+
+
+LOCAL_TRANSLATORS = {'step': '.step', 'step242': '.step', 'sat': '.sat'}
+
+
+def local_command(path, format_id):
+    """Select a STEP protocol explicitly because the API inherits the translator's last setting."""
+    check_command_path(path)
+    suffix = LOCAL_TRANSLATORS.get(format_id)
+    if path.suffix != suffix:
+        raise ValueError('Unsupported local export type.')
+    flag = ' /UseAP242' if format_id == 'step242' else ''
+    return f'NuClientCommands.ExportCmd "{path}"{flag}'
+
+
 def archive_command(directory):
     """Pass only the private download directory to Fusion's text command."""
-    if not Path(directory).is_absolute() or re.search(r'["\x00-\x1f]', str(directory)):
-        raise ValueError('Invalid F3Z download directory.')
+    check_command_path(directory)
     return f'data.fileExport f3z "{directory}"'
 
 
 class ArchiveCancelled(InterruptedError):
     """The user stopped an assembly export in Fusion."""
+
+
+class DownloadTimeout(TimeoutError):
+    """An Autodesk export may still be running after its download deadline."""
 
 
 def wait_for_archive(directory, cancelled, timeout=300):
@@ -91,7 +113,7 @@ def wait_for_archive(directory, cancelled, timeout=300):
                 # Fusion may still be writing, locking or renaming the download.
                 pass
         if time.monotonic() >= deadline:
-            raise TimeoutError(f'No readable F3Z arrived within {timeout} seconds.')
+            raise DownloadTimeout(f'No readable F3Z arrived within {timeout} seconds.')
         time.sleep(0.1)
 
 
@@ -102,6 +124,33 @@ def publish_export(temporary, destination):
     else:
         # The staging directory removes the temporary name after publication.
         os.link(temporary, destination)
+
+
+def publish_obj(staging, destination):
+    """Keep each mesh and its material files together, publishing the mesh last."""
+    files = {path.name: path for path in staging.iterdir()}
+    mesh = files['mesh.obj']
+    for path in files.values():
+        verify_export(path, True)
+        if path.suffix.lower() == '.mtl':
+            with path.open(encoding='utf-8') as stream:
+                for line in stream:
+                    fields = line.strip().split(maxsplit=1)
+                    if fields and (fields[0].startswith('map_') or fields[0] in ('bump', 'disp', 'decal', 'refl')):
+                        if len(fields) != 2 or fields[1] not in files:
+                            raise OSError('OBJ texture is missing or outside the export directory.')
+    with mesh.open('rb') as stream:
+        for line in stream:
+            if line.startswith(b'mtllib '):
+                material = line[7:].strip().decode('utf-8')
+                if material not in files or not material.lower().endswith('.mtl'):
+                    raise OSError('OBJ material file is missing or outside the export directory.')
+
+    destination.mkdir()
+    for path in files.values():
+        if path != mesh:
+            publish_export(path, destination / path.name)
+    publish_export(mesh, destination / mesh.name)
 
 
 def verify_export(path: str, succeeded: bool) -> int:

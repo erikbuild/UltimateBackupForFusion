@@ -3,7 +3,7 @@
 	"type":	"addin",
 	"author":	"erikbuild",
 	"description":	{
-		"":	"Back up Fusion designs and linked assemblies to verified F3D, F3Z, STEP and STL files with JSON reports."
+		"":	"Back up saved designs and linked assemblies in 15 formats, including Fusion archives, STEP AP242 and STEP AP214, with JSON reports."
 	},
 	"version":	"",
 	"runOnStartup":	false,

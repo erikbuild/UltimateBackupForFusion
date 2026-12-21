@@ -60,7 +60,7 @@ class BackupFiles(unittest.TestCase):
         with ZipFile(output, 'w') as archive:
             archive.writestr('Manifest.json', b'{}')
             archive.writestr('DesignDescription.json', b'{}')
-            with self.assertRaisesRegex(TimeoutError, 'F3Z'):
+            with self.assertRaisesRegex(backup_paths.DownloadTimeout, 'F3Z'):
                 backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=0)
 
         partial = output.rename(self.root / 'transfer.part')
@@ -123,6 +123,68 @@ class BackupFiles(unittest.TestCase):
         for suffix in ('a"b', 'one\ntwo', 'end\rstart', 'a\0b'):
             with self.assertRaises(ValueError):
                 backup_paths.archive_command(self.root / suffix)
+
+    def test_local_export_command_selects_the_protocol_and_rejects_injected_paths(self):
+        step = self.root / 'test part.step'
+        sat = self.root / 'test part.sat'
+        self.assertEqual(backup_paths.local_command(step, 'step242'), f'NuClientCommands.ExportCmd "{step}" /UseAP242')
+        self.assertEqual(backup_paths.local_command(step, 'step'), f'NuClientCommands.ExportCmd "{step}"')
+        self.assertEqual(backup_paths.local_command(sat, 'sat'), f'NuClientCommands.ExportCmd "{sat}"')
+        with self.assertRaises(ValueError):
+            backup_paths.local_command(step, 'sat')
+        for path in (Path('relative.step'), self.root / 'x.obj', self.root / 'a"b.step', self.root / 'a\nb.sat',
+                     self.root / '..' / 'file.step', self.root / 'bad\x7f.step'):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                backup_paths.local_command(path, 'step242')
+
+    def test_obj_keeps_materials_and_textures_together_without_replacing_existing_files(self):
+        stage = self.root / 'staging'
+        stage.mkdir()
+        destination = self.root / 'part.1_OBJ'
+        (stage / 'mesh.obj').write_bytes(b'mtllib mesh.mtl\nf 1 2 3\n')
+        (stage / 'mesh.mtl').write_bytes(b'newmtl steel\nmap_Kd steel.png\n')
+        (stage / 'steel.png').write_bytes(b'texture')
+        backup_paths.publish_obj(stage, destination)
+        self.assertEqual((destination / 'mesh.obj').read_bytes(), b'mtllib mesh.mtl\nf 1 2 3\n')
+        self.assertIn(b'steel.png', (destination / 'mesh.mtl').read_bytes())
+        self.assertEqual((destination / 'steel.png').read_bytes(), b'texture')
+        retry = self.root / 'retry'
+        retry.mkdir()
+        (retry / 'mesh.obj').write_bytes(b'f 3 2 1\n')
+        with self.assertRaises(FileExistsError):
+            backup_paths.publish_obj(retry, destination)
+        self.assertEqual((destination / 'mesh.obj').read_bytes(), b'mtllib mesh.mtl\nf 1 2 3\n')
+
+    def test_obj_rejects_missing_or_unsafe_materials_before_publishing(self):
+        stage = self.root / 'staging'
+        stage.mkdir()
+        destination = self.root / 'part_OBJ'
+        (self.root / 'other.mtl').write_bytes(b'newmtl other')
+        for name in (b'missing.mtl', b'../other.mtl'):
+            (stage / 'mesh.obj').write_bytes(b'mtllib ' + name + b'\nf 1 2 3\n')
+            with self.subTest(name=name), self.assertRaisesRegex(OSError, 'material'):
+                backup_paths.publish_obj(stage, destination)
+            self.assertFalse(destination.exists())
+
+    def test_obj_rejects_a_missing_texture_beside_an_existing_material(self):
+        stage = self.root / 'staging'
+        stage.mkdir()
+        (stage / 'mesh.obj').write_bytes(b'mtllib mesh.mtl\nf 1 2 3\n')
+        (stage / 'mesh.mtl').write_bytes(b'newmtl steel\nmap_Kd missing.png\n')
+        destination = self.root / 'part_OBJ'
+        with self.assertRaisesRegex(OSError, 'texture'):
+            backup_paths.publish_obj(stage, destination)
+        self.assertFalse(destination.exists())
+
+    def test_obj_rejects_wrong_material_type_or_empty_companion(self):
+        stage = self.root / 'staging'
+        stage.mkdir()
+        for name, contents, detail in [('mesh.txt', b'newmtl steel', 'material'), ('mesh.mtl', b'', 'empty')]:
+            (stage / 'mesh.obj').write_text(f'mtllib {name}\nf 1 2 3\n')
+            (stage / name).write_bytes(contents)
+            with self.subTest(name=name), self.assertRaisesRegex(OSError, detail):
+                backup_paths.publish_obj(stage, self.root / 'part_OBJ')
+            self.assertFalse((self.root / 'part_OBJ').exists())
 
     def test_concurrent_runs_cannot_reuse_or_overwrite_any_existing_path(self):
         stamp = '20261221_083001'

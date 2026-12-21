@@ -8,8 +8,9 @@ import subprocess
 import platform
 import tempfile
 from datetime import datetime
+from pathlib import Path
 from ...lib import fusionAddInUtils as futil
-from ... import assembly_archive, backup, backup_paths, config
+from ... import assembly_archive, backup, backup_paths, cloud_export, config, export_checks, export_formats
 
 app = adsk.core.Application.get()
 ui = app.userInterface
@@ -20,7 +21,7 @@ ADDIN_TITLE = 'Ultimate Backup for Fusion'
 CMD_NAME = 'Run Backup'
 BACKUP_EVENT = f'{CMD_ID}_export'
 SCOPES = ('all_projects', 'single_project', 'folder')
-FORMATS = ('fusion', 'step', 'stl')
+FORMATS = export_formats.FORMATS
 CMD_Description = 'Back up saved Fusion projects or folders to your computer.'
 
 # Command will be promoted to the panel
@@ -91,7 +92,7 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
         ui.messageBox('The previous backup did not start. Select the scope and destination again.', ADDIN_TITLE)
 
     # Set dialog size for better visibility
-    args.command.setDialogInitialSize(480, 450)
+    args.command.setDialogInitialSize(480, 480)
     args.command.okButtonText = 'Back up'
     global selected_folder_id, output_directory
     selected_folder_id = None
@@ -146,13 +147,15 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
     # File format selection
     format_group = inputs.addGroupCommandInput('format_group', 'Export Formats')
     format_group.isExpanded = True
-    format_group_inputs = format_group.children
-
-    archive = format_group_inputs.addBoolValueInput('format_fusion', 'Fusion archive (F3D or F3Z)', True, '', True)
-    archive.tooltip = ('Linked assemblies use F3Z. Fusion packages each one online and may email you '
-                       'when the download is ready.')
-    format_group_inputs.addBoolValueInput('format_step', 'STEP (CAD exchange)', True, '', False)
-    format_group_inputs.addBoolValueInput('format_stl', 'STL (3D printing)', True, '', False)
+    more_formats = inputs.addGroupCommandInput('more_formats', 'More formats')
+    for index, (name, option) in enumerate(FORMATS.items()):
+        group = format_group if index < 3 else more_formats
+        checkbox = group.children.addBoolValueInput(f'format_{name}', option.label, True, '', option.default)
+        checkbox.tooltip = option.tooltip
+    more_formats.isExpanded = False
+    summary = inputs.addTextBoxCommandInput('more_selected', '', ' ', 1, True)
+    summary.isFullWidth = True
+    summary.isVisible = False
 
     # Output directory selection
     output_group = inputs.addGroupCommandInput('output_group', 'Output Settings')
@@ -214,6 +217,16 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
     changed_input = args.input
     inputs = args.inputs
     futil.log(f'{CMD_NAME} Input Changed: {changed_input.id}')
+
+    if changed_input.id.startswith('format_'):
+        inputs = changed_input.parentCommand.commandInputs
+        options = inputs.itemById('more_formats').children
+        names = [option.id.removeprefix('format_').upper() for option in options if option.value]
+        summary = inputs.itemById('more_selected')
+        summary.isVisible = bool(names)
+        summary.numRows = 2 if len(names) > 8 else 1
+        summary.text = 'Also exporting ' + ', '.join(names)
+        return
 
     # Handle scope dropdown changes
     if changed_input.id == 'scope_dropdown':
@@ -365,8 +378,8 @@ def execute_backup(backup_settings):
         if results['total_f3z']:
             msg += f'Verified F3Z archives: {results["total_f3z"]}\n'
         if results['total_requires_f3z']:
-            msg += (f'\nManual F3Z exports needed: {results["total_requires_f3z"]}\n'
-                    'See the results report for their names. Use File > Export in Fusion.\n')
+            msg += (f'\nF3Z archives still needed: {results["total_requires_f3z"]}\n'
+                    'Check the results report, then retry or use File > Export in Fusion.\n')
         if results['errors']:
             msg += f'\n{results["errors"][0]}\n'
         if results['total_close_errors']:
@@ -545,6 +558,7 @@ def create_pre_export_report(analysis_data, settings):
 def perform_backup(analysis_data, settings, progressDialog):
     """Perform the actual backup export."""
     exports = []
+    cloud_paused = False
     errors = list(analysis_data['errors'])
     total = analysis_data['total_files']
     if analysis_data['cancelled']:
@@ -563,7 +577,11 @@ def perform_backup(analysis_data, settings, progressDialog):
 
             # Update progress dialog
             progressDialog.message = f'Processing: {target["name"]} ({current}/{total})'
-            exports.append(export_file(target, settings['formats'], progressDialog))
+            outcome = export_file(target, settings['formats'], progressDialog, cloud_paused)
+            exports.append(outcome)
+            if any(item.get('timed_out') for item in outcome['formats'].values()):
+                cloud_paused = True
+                errors.append(backup.CLOUD_PAUSED)
             if progressDialog.wasCancelled:
                 break
             # Calculate progress percentage
@@ -584,14 +602,7 @@ def perform_backup(analysis_data, settings, progressDialog):
     )
 
 
-def archive_failure(error):
-    return {
-        'success': False, 'requires_f3z': True,
-        'error': f'{error} Use File > Export in Fusion to save an F3Z archive.'
-    }
-
-
-def export_file(target, formats, progressDialog):
+def export_file(target, formats, progressDialog, cloud_paused=False):
     """Export the inventoried version and preserve every user-owned document."""
     export_info = {
         'project': target['project'],
@@ -606,12 +617,13 @@ def export_file(target, formats, progressDialog):
     if target['extension'] != 'f3d':
         export_info['file_type'] = 'drawing' if target['extension'] == 'f2d' else target['extension']
         export_info['status'] = 'skipped'
-        export_info['reason'] = 'Only Fusion designs can be exported as a Fusion archive, STEP or STL.'
+        export_info['reason'] = 'Only Fusion designs can be exported by this command.'
         return export_info
 
     doc = None
     owned = False
     linked = False
+    remaining = formats
     outcomes = export_info['formats']
     try:
         # Find the data file
@@ -627,6 +639,9 @@ def export_file(target, formats, progressDialog):
             except Exception as error:
                 outcomes['fusion'] = {'success': False, 'error': f'Cannot check external references: {error}'}
         remaining = backup.design_formats([name for name in formats if name not in outcomes], linked)
+        if cloud_paused:
+            outcomes.update(backup.deferred_exports(remaining))
+            remaining = [name for name in remaining if name not in outcomes]
         if not remaining:
             export_info['status'] = backup.export_status(outcomes)
             return export_info
@@ -641,7 +656,9 @@ def export_file(target, formats, progressDialog):
                 doc = candidate
                 break
         if doc is None:
-            doc = app.documents.open(data_file, linked)
+            visible = linked or any(name in backup_paths.LOCAL_TRANSLATORS or name in export_formats.CLOUD_FORMATS
+                                    for name in remaining)
+            doc = app.documents.open(data_file, visible)
             if not doc:
                 raise RuntimeError('Could not open document')
             owned = doc not in open_documents
@@ -659,8 +676,7 @@ def export_file(target, formats, progressDialog):
         outcomes.update(export_design(design, target['base_path'], remaining, target['version_id'], progressDialog))
         export_info['status'] = backup.export_status(outcomes)
     except Exception as error:
-        if linked:
-            outcomes['f3z'] = archive_failure(error)
+        outcomes.update(backup.unfinished_exports(remaining, outcomes, error))
         export_info['status'] = 'failed'
         export_info['error'] = str(error)
         futil.log(f'Export failed for {target["name"]}: {error}')
@@ -710,41 +726,144 @@ def export_assembly(doc, version_id, temporary, progress):
     return size
 
 
+def check_document(doc, version_id):
+    """Prevent an export of unsaved edits or a different version after Fusion processes events."""
+    if version_id and (not doc.isValid or doc.isModified or doc.dataFile.versionId != version_id):
+        raise ValueError('The design or its saved version changed. Save or close it and retry.')
+
+
+def activate_document(doc, version_id):
+    if app.activeDocument != doc and not doc.activate():
+        raise RuntimeError('Could not activate the design for export.')
+    if app.activeDocument != doc:
+        raise ValueError('Fusion switched to another design before export.')
+    check_document(doc, version_id)
+
+
+def export_local(design, format_id, path, version_id):
+    """Export the whole design, using the active document for the desktop translators."""
+    manager = design.exportManager
+    if format_id in backup_paths.LOCAL_TRANSLATORS or format_id == 'usdz':
+        # Keep user-controlled names out of text commands and USDZ's internal file references.
+        with tempfile.TemporaryDirectory(prefix='FusionExport-') as folder:
+            source = Path(folder) / ('model' + path.suffix)
+            if format_id == 'usdz':
+                succeeded = manager.execute(manager.createUSDExportOptions(str(source)))
+            else:
+                activate_document(design.parentDocument, version_id)
+                response = app.executeTextCommand(backup_paths.local_command(source, format_id))
+                if response.strip().lower() != 'ok':
+                    raise RuntimeError(f'Fusion could not export {path.name}: {response}')
+                succeeded = True
+            backup_paths.verify_export(source, succeeded)
+            shutil.copyfile(source, path)
+        return True
+    if format_id == 'f3d':
+        options = manager.createFusionArchiveExportOptions(str(path))
+    elif format_id == 'iges':
+        options = manager.createIGESExportOptions(str(path))
+    elif format_id == 'smt':
+        options = manager.createSMTExportOptions(str(path))
+    elif format_id in ('stl', '3mf', 'obj'):
+        factory = {'stl': manager.createSTLExportOptions, '3mf': manager.createC3MFExportOptions,
+                   'obj': manager.createOBJExportOptions}[format_id]
+        options = factory(design.rootComponent, str(path))
+        options.isOneFilePerBody = False
+        options.sendToPrintUtility = False
+        options.meshRefinement = adsk.fusion.MeshRefinementSettings.MeshRefinementMedium
+        if format_id == 'obj':
+            options.unitType = design.fusionUnitsManager.distanceDisplayUnits
+        if format_id == 'stl':
+            # STL export for 3D printing
+            options.isBinaryFormat = True
+    else:
+        raise ValueError(f'Unknown export format: {format_id}')
+    return manager.execute(options)
+
+
+def export_cloud(doc, version_id, format_id, temporary, cancelled):
+    """Request the saved design by lineage and reject a change of version during translation."""
+    if not version_id:
+        raise ValueError('Cloud conversion requires a saved design.')
+    with tempfile.TemporaryDirectory(prefix='FusionExport-') as directory:
+        activate_document(doc, version_id)
+        data_file = doc.dataFile
+        if data_file.latestVersion.versionId != version_id:
+            raise ValueError('A newer version is available. Scan the project again.')
+        command = cloud_export.command(format_id, directory, data_file.id)
+        response = app.executeTextCommand(command)
+        if response.strip().lower() != 'success':
+            raise RuntimeError(f'Fusion could not start the {format_id.upper()} export: {response}')
+        source = cloud_export.wait_for_download(format_id, directory, cancelled)
+        if data_file.latestVersion.versionId != version_id:
+            raise ValueError('The saved version changed during cloud export. Scan the project again.')
+        if source.suffix.lower() == '.zip':
+            temporary = temporary.with_suffix('.zip')
+        info = source.stat()
+        shutil.copyfile(source, temporary)
+        if source.stat().st_mtime_ns != info.st_mtime_ns or temporary.stat().st_size != info.st_size:
+            raise OSError('The download changed while Fusion was exporting it.')
+        return temporary
+
+
 def export_design(design, base_path, formats, version_id=None, progress=None):
     """Publish each requested file only after Fusion completes the export."""
-    manager = design.exportManager
+    def cancelled():
+        if progress is None:
+            return False
+        adsk.doEvents()
+        return progress.wasCancelled
+
+    doc = design.parentDocument
     outcomes = {}
-    for extension in formats:
-        path = f'{base_path}.{extension}'
+    for name in formats:
+        path = None
         try:
-            if os.path.lexists(path):
-                raise FileExistsError(f'Output already exists: {path}')
-            with tempfile.TemporaryDirectory(dir=os.path.dirname(path)) as staging:
-                temporary = os.path.join(staging, os.path.basename(path))
-                if extension == 'f3z':
-                    size = export_assembly(design.parentDocument, version_id, temporary, progress)
-                elif extension == 'f3d':
-                    options = manager.createFusionArchiveExportOptions(temporary)
-                elif extension == 'step':
-                    options = manager.createSTEPExportOptions(temporary)
-                elif extension == 'stl':
-                    # STL export for 3D printing
-                    options = manager.createSTLExportOptions(design.rootComponent, temporary)
-                    options.meshRefinement = adsk.fusion.MeshRefinementSettings.MeshRefinementMedium
-                    options.isBinaryFormat = True
+            suffix = export_formats.output_suffix(name)
+            path = Path(base_path + suffix) if name != 'obj' else Path(base_path + '_OBJ') / 'mesh.obj'
+            if cancelled():
+                raise InterruptedError('Backup cancelled before export.')
+            check_document(doc, version_id)
+            if progress:
+                label = FORMATS[name].label if name in FORMATS else name.upper()
+                progress.message = f'Exporting {doc.name} as {label}...'
+            destination = path.parent if name == 'obj' else path
+            if os.path.lexists(destination):
+                raise FileExistsError(f'Output already exists: {destination}')
+            with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+                temporary = Path(staging) / path.name
+                if name == 'f3z':
+                    size = export_assembly(doc, version_id, temporary, progress)
                 else:
-                    raise ValueError(f'Unknown export format: {extension}')
-                if extension != 'f3z':
-                    size = backup_paths.verify_export(temporary, manager.execute(options))
-                backup_paths.publish_export(temporary, path)
-            outcomes[extension] = {'success': True, 'path': path, 'bytes': size}
-        except backup_paths.ArchiveCancelled as error:
-            outcomes[extension] = {'success': False, 'cancelled': True, 'reason': str(error)}
+                    if name in export_formats.CLOUD_FORMATS:
+                        temporary = export_cloud(doc, version_id, name, temporary, cancelled)
+                        if temporary.suffix == '.zip':
+                            path = Path(base_path + '.inventor.zip')
+                        succeeded = True
+                    else:
+                        succeeded = export_local(design, name, temporary, version_id)
+                    size = backup_paths.verify_export(temporary, succeeded)
+                    if name not in ('f3d', 'stl'):
+                        export_checks.verify_format(temporary, name)
+                if cancelled():
+                    raise InterruptedError('Backup cancelled before publication.')
+                check_document(doc, version_id)
+                if name == 'obj':
+                    backup_paths.publish_obj(Path(staging), path.parent)
+                else:
+                    backup_paths.publish_export(temporary, path)
+            outcomes[name] = {'success': True, 'path': str(path), 'bytes': size}
+        except InterruptedError as error:
+            outcomes[name] = backup.format_failure(name, error)
+            outcomes.update(backup.unfinished_exports(formats, outcomes, InterruptedError('Cancelled before export.')))
             break
         except Exception as error:
-            failure = archive_failure(error) if extension == 'f3z' else {'success': False, 'error': str(error)}
-            outcomes[extension] = {**failure, 'path': path}
-            futil.log(f'{extension.upper()} export failed for {path}: {error}')
+            failure = backup.format_failure(name, error)
+            outcomes[name] = {**failure, 'path': str(path) if path else None}
+            futil.log(f'{name.upper()} export failed for {path}: {error}')
+            if failure.get('timed_out'):
+                outcomes.update(backup.unfinished_exports(formats, outcomes, backup.CLOUD_PAUSED))
+                break
     return outcomes
 
 

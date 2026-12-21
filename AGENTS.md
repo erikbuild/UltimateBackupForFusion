@@ -1,7 +1,7 @@
 # Ultimate Backup for Fusion
 
 Ultimate Backup for Fusion runs inside Autodesk Fusion on macOS and Windows. It exports
-designs from selected projects or folders as F3D, F3Z, STEP, or STL files and writes
+designs from selected projects or folders in 15 selectable formats and writes
 JSON reports before and after export.
 
 ## apps
@@ -161,6 +161,12 @@ changelogs are owned per app (`apps/*/docs/CHANGELOG.md`); this section is for c
 decisions.
 
 <!-- add entries below -->
+
+- 2026-12-21 - In Fusion 2707.1.23 on macOS, the Python STEP exporter inherited
+  the last protocol chosen by the desktop translator. The same solid produced
+  AP242 after `NuClientCommands.ExportCmd` with `/UseAP242` and AP214 without
+  the flag. Use the desktop command for both and verify FILE_SCHEMA. The Python
+  SAT exporter returned false on a box. The desktop command wrote ACIS data.
 
 - 2026-12-21 - Restoring three F3Z assemblies into empty cloud folders reproduced
   all 23 links. One configuration resolved through Fusion's system project.

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import backup
 from backup import export_status, report_results, valid_selection, write_report
-from backup_paths import export_targets
+from backup_paths import DownloadTimeout, export_targets
 
 
 def folder(name, *children, files=()):
@@ -16,6 +16,27 @@ def folder(name, *children, files=()):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_local_files_and_native_archive_precede_cloud_conversions(self):
+        selected = ['fusion', 'step242', 'ipt', 'dwg', 'stl']
+        self.assertEqual(backup.design_formats(selected, linked=True), ['step242', 'stl', 'f3z', 'ipt', 'dwg'])
+        self.assertEqual(backup.design_formats(selected, linked=False), ['step242', 'stl', 'f3d', 'ipt', 'dwg'])
+
+    def test_a_download_timeout_keeps_later_local_exports_in_the_run(self):
+        for name in ('f3z', 'dwg'):
+            with self.subTest(name=name):
+                failed = backup.format_failure(name, DownloadTimeout('No download.'))
+                self.assertTrue(failed['timed_out'])
+                self.assertNotIn('timed_out', backup.format_failure(name, TimeoutError('Disk timeout.')))
+                for linked in (True, False):
+                    ordered = backup.design_formats(['fusion', 'step242', 'dwg', 'skp'], linked)
+                    deferred = backup.deferred_exports(ordered)
+                    self.assertEqual([item for item in ordered if item not in deferred],
+                                     ['step242'] if linked else ['step242', 'f3d'])
+                    self.assertEqual(set(deferred), {'dwg', 'skp', 'f3z'} if linked else {'dwg', 'skp'})
+                    self.assertIn('Job Status', deferred['dwg']['error'])
+                    self.assertNotIn('timed_out', deferred['dwg'])
+                    self.assertEqual(export_status({**deferred, 'step242': {'success': True}}), 'partial_success')
+
     def test_native_archive_follows_references_without_changing_exchange_formats(self):
         formats = ['fusion', 'step', 'stl']
         self.assertEqual(backup.design_formats(formats, linked=True), ['step', 'stl', 'f3z'])
@@ -76,6 +97,25 @@ class InventoryTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_unopenable_assembly_reports_every_missing_export_and_how_to_recover(self):
+        formats = backup.design_formats(['fusion', 'step242', 'fbx'], linked=True)
+        failures = backup.unfinished_exports(formats, {}, ValueError('Close or save the open design.'))
+        self.assertEqual(set(failures), {'f3z', 'step242', 'fbx'})
+        self.assertIn('Close or save', failures['f3z']['error'])
+        self.assertIn('File > Export', failures['f3z']['error'])
+        self.assertNotIn('requires_f3z', failures['step242'])
+        outcome = {'status': export_status(failures), 'formats': failures}
+        self.assertEqual(report_results('test', 1, [outcome])['total_requires_f3z'], 1)
+
+    def test_cancellation_accounts_for_every_unattempted_format_without_manual_exports(self):
+        done = {'step': {'success': True}}
+        left = backup.unfinished_exports(['step', 'f3z', 'fbx'], done, InterruptedError('Cancelled.'))
+        self.assertEqual(set(left), {'f3z', 'fbx'})
+        self.assertTrue(left['f3z']['cancelled'])
+        self.assertNotIn('requires_f3z', left['f3z'])
+        self.assertEqual(export_status({**done, **left}), 'partial_success')
+        self.assertEqual(export_status(left), 'cancelled')
+
     def test_verified_assemblies_are_complete_and_need_no_manual_export(self):
         entries = [
             {'status': 'success', 'formats': {'f3z': {'success': True}}},

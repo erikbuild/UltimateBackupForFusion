@@ -6,6 +6,16 @@ import tempfile
 from collections import Counter
 from uuid import uuid4
 
+if __package__:
+    from .backup_paths import DownloadTimeout
+    from .export_formats import CLOUD_FORMATS
+else:
+    from backup_paths import DownloadTimeout
+    from export_formats import CLOUD_FORMATS
+
+
+CLOUD_PAUSED = 'A cloud export timed out. Check Fusion Job Status before retrying the remaining online exports.'
+
 
 class PendingBackup:
     """Keep a selection until its own Fusion event arrives or the user retries."""
@@ -53,7 +63,30 @@ def design_formats(formats, linked):
     extensions = [name for name in formats if name != 'fusion']
     if 'fusion' in formats:
         extensions.append('f3z' if linked else 'f3d')
-    return extensions
+    # Finish local files and the native archive before starting optional cloud conversions.
+    return sorted(extensions, key=CLOUD_FORMATS.__contains__)
+
+
+def format_failure(name, error):
+    if isinstance(error, InterruptedError):
+        return {'success': False, 'cancelled': True, 'reason': str(error)}
+    failure = {'success': False, 'error': str(error)}
+    if name == 'f3z':
+        failure['requires_f3z'] = True
+        failure['error'] += ' Resolve the issue and retry, or use File > Export in Fusion to save an F3Z archive.'
+    if isinstance(error, DownloadTimeout):
+        failure['timed_out'] = True
+    return failure
+
+
+def unfinished_exports(formats, outcomes, error):
+    return {name: format_failure(name, error) for name in formats if name not in outcomes}
+
+
+def deferred_exports(formats):
+    """Leave an outstanding cloud job alone while continuing with local files."""
+    return {name: format_failure(name, CLOUD_PAUSED) for name in formats
+            if name in CLOUD_FORMATS or name == 'f3z'}
 
 
 def export_status(formats):
