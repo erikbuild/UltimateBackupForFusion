@@ -74,6 +74,53 @@ class AssemblyArchive(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_archive(self.path, ROOT, REFERENCES)
 
+    def test_zipped_fusion_reference_requires_the_recorded_links_and_design_metadata(self):
+        name = 'pin.zip.f3d'
+        self.objects[2].update(relativePath=name, downloadAs=name, contentType='zip')
+        self.files[name] = self.files.pop('pin.f3d')
+        self.write_archive()
+        self.assertEqual(verify_archive(self.path, ROOT, REFERENCES), self.path.stat().st_size)
+        with self.assertRaisesRegex(ValueError, 'links do not match'):
+            verify_archive(self.path, ROOT, {(ROOT, CHILD)})
+
+        for marker in ('Manifest.dat', 'Properties.dat'):
+            with self.subTest(marker=marker):
+                self.files[name] = archive_bytes({'Manifest.dat': b'm', 'Properties.dat': b'p', marker: b''})
+                self.write_archive()
+                with self.assertRaisesRegex(ValueError, 'Missing design data'):
+                    verify_archive(self.path, ROOT, REFERENCES)
+
+    def test_zip_content_type_alone_cannot_describe_a_design(self):
+        self.objects[2]['contentType'] = 'zip'
+        self.write_archive()
+        with self.assertRaisesRegex(ValueError, 'Invalid embedded design.*type.*zip'):
+            verify_archive(self.path, ROOT, REFERENCES)
+
+    def test_unsupported_types_do_not_become_designs_through_the_filename(self):
+        design_bytes = self.files.pop('pin.f3d')
+        for label, name in [('application/zip', 'pin.zip.f3d'), ('ZIP', 'pin.zip.f3d'),
+                            (None, 'pin.zip.f3d'), ('step', 'pin.step.f3d'), ('step', 'pin.f3d')]:
+            with self.subTest(label=label, name=name):
+                self.objects[2].update(contentType=label, relativePath=name, downloadAs=name)
+                self.files[name] = design_bytes
+                self.write_archive()
+                with self.assertRaisesRegex(ValueError, 'Invalid embedded design'):
+                    verify_archive(self.path, ROOT, REFERENCES)
+                del self.files[name]
+
+    def test_zip_label_still_requires_both_design_markers_at_the_member_root(self):
+        name = 'pin.zip.f3d'
+        self.objects[2].update(contentType='zip', relativePath=name, downloadAs=name)
+        del self.files['pin.f3d']
+        for files, missing in [({'readme.txt': b'plain zip'}, 'Manifest.dat'),
+                               ({'nested/Manifest.dat': b'm', 'nested/Properties.dat': b'p'}, 'Manifest.dat'),
+                               ({'Manifest.dat': b'm'}, 'Properties.dat')]:
+            with self.subTest(files=list(files)):
+                self.files[name] = archive_bytes(files)
+                self.write_archive()
+                with self.assertRaisesRegex(ValueError, missing):
+                    verify_archive(self.path, ROOT, REFERENCES)
+
     def test_metadata_zip_cannot_be_the_graph_root(self):
         del self.files['assembly.f3d']
         self.objects[1].update(relativePath='pim.zip', downloadAs='pim.zip', references=[],

@@ -22,3 +22,7 @@ Use Python's standard library and the supplied Fusion API on macOS and Windows. 
 3. [ ] Add handoff and cancellation tests, then integrate the pause after successful owned closes in `commands/backupCommand/entry.py`. Record which version is being opened. Skip Fusion access for complete targets and merge reused outcomes with attempted formats. Keep original scan errors and report all conflicts. Stop if the hub changes.
 4. [ ] Add real checks to `tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py` for the scope menu, a closed sample, a second interruption, restored missing files and untouched edits. Wire the menu, folder picker and validation into the existing command. Check the original tab and document set after each run.
 5. [ ] Document the workflow, limitations and checks. Run `make test`, `make preflight`, the push gate, independent review and Fusion host checks. Commit each verified unit with its tests and release note. Merge and push the reviewed changes.
+
+## linked design evidence
+
+Three saved assemblies reproduced the same rejection on a second cloud request. Each package has a linked object typed `zip` with a `.zip.f3d` name, Fusion metadata and matching versioned links. Pin that case and rejection of unrelated ZIP files in `tests/test_assembly_archive.py` before changing `assembly_archive.py`. Verify the returned packages against the open documents' reference graphs, publish only validated files and keep the existing STEP results.

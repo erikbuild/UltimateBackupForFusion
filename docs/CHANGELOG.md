@@ -14,5 +14,6 @@
 - The add-in is named **Ultimate Backup for Fusion**. Use `UltimateBackupForFusion` for the [installation folder](../README.md#installation), Python entry point and manifest.
 
 ### fixed
+- backup: assemblies with `zip` references named `.zip.f3d` can now finish automatically. The add-in checks their saved links, Fusion metadata and archive integrity.
 - ribbon: stopping the add-in closes an open Run Backup dialog so you can start it again without restarting Fusion.
 - backup: select a Fusion folder directly, preserve open documents and saved versions, and identify incomplete exports, cancelled runs and linked assemblies that need F3Z.

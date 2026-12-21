@@ -162,6 +162,11 @@ decisions.
 
 <!-- add entries below -->
 
+- 2026-12-21 - Three Fusion 2707.1.38 assembly packages contained five
+  references marked `zip` with matching `.zip.f3d` download names. Each
+  had both design markers at the ZIP root. All 20 saved links matched the
+  live documents. Require that exact label and suffix pair for this variant.
+
 - 2026-12-21 - In Fusion 2707.1.38 on macOS, the last of 43 opens overlapped
   a disposal worker after closing a linked design. That worker aborted in
   DocumentCloseContext::dispose while the main thread exported STEP. The

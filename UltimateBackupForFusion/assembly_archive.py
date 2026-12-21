@@ -56,9 +56,11 @@ def _check_graph(archive, version_id, references):
                 raise ValueError('F3Z metadata cannot represent a design')
             continue
         version = _design_number(item['version'])
-        if (not name.endswith('.f3d') or '/' in name or item.get('contentType', 'f3d') != 'f3d'
+        content_type = item.get('contentType', 'f3d')
+        zipped_design = content_type == 'zip' and name.endswith('.zip.f3d')
+        if (not name.endswith('.f3d') or '/' in name or (content_type != 'f3d' and not zipped_design)
                 or not item['about'].endswith(f'?version={version}')):
-            raise ValueError(f'Invalid embedded design: {name}')
+            raise ValueError(f'Invalid embedded design: {name} (content type {content_type!r}, version {version})')
         designs[identity] = item
 
     root = designs[_design_number(root_id)]
