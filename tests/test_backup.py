@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import backup
-from backup import export_status, report_results, valid_selection, write_report
-from backup_paths import DownloadTimeout, export_targets
+from UltimateBackupForFusion import backup
+from UltimateBackupForFusion.backup import export_status, report_results, valid_selection, write_report
+from UltimateBackupForFusion.backup_paths import DownloadTimeout, export_targets
 
 
 def folder(name, *children, files=()):

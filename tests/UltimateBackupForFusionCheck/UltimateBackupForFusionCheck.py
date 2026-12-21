@@ -12,18 +12,21 @@ from pathlib import Path
 from unittest import TestCase
 from zipfile import ZipFile
 
-import adsk.core
-import adsk.fusion
+
+def addin_spec():
+    """Locate the installable package without starting Fusion."""
+    root = Path(__file__).resolve().parents[2] / 'UltimateBackupForFusion'
+    return importlib.util.spec_from_file_location(
+        '_UltimateBackupForFusionCheckAddin', root / 'UltimateBackupForFusion.py',
+        submodule_search_locations=[str(root)]
+    )
 
 
 @contextmanager
 def backup_command():
     """Load the checkout without sharing modules with a running add-in."""
-    root = Path(__file__).resolve().parents[2]
-    name = '_UltimateBackupForFusionCheckAddin'
-    spec = importlib.util.spec_from_file_location(
-        name, root / 'UltimateBackupForFusion.py', submodule_search_locations=[str(root)]
-    )
+    spec = addin_spec()
+    name = spec.name
     package = importlib.util.module_from_spec(spec)
     try:
         sys.modules[name] = package
@@ -36,10 +39,15 @@ def backup_command():
                 del sys.modules[key]
 
 
+def application():
+    import adsk.core
+    return adsk.core.Application.get()
+
+
 def check_ribbon(running=True):
     """Check the Design ribbon after starting or stopping the add-in."""
     check = TestCase()
-    ui = adsk.core.Application.get().userInterface
+    ui = application().userInterface
     workspace = ui.workspaces.itemById('FusionSolidEnvironment')
     tab = workspace.toolbarTabs.itemById('ToolsTab')
     panels = tab.toolbarPanels
@@ -135,6 +143,9 @@ def check_files(base, formats, exports):
 
 
 def check_exports(app, entry, result):
+    import adsk.core
+    import adsk.fusion
+
     check = TestCase()
     with tempfile.TemporaryDirectory() as folder, ExitStack() as documents:
         source = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
@@ -305,7 +316,7 @@ def check_cloud_design(app, entry, result):
 def check_all_formats(sample):
     """Run all local and cloud conversions on one saved standalone part."""
     check = TestCase()
-    app = adsk.core.Application.get()
+    app = application()
     check.assertFalse(sample.hasChildReferences)
     check.assertTrue(sample.isComplete)
     check.assertEqual(sample.versionId, sample.latestVersion.versionId)
@@ -343,6 +354,9 @@ def check_all_formats(sample):
 
 @contextmanager
 def unsaved_sketch(app):
+    import adsk.core
+    import adsk.fusion
+
     original = app.activeDocument
     with ExitStack() as stack:
         if original:
@@ -383,7 +397,7 @@ def check_linked_design(sample, require_nested=False):
     """Back up one saved assembly and exercise a blocked archive destination."""
     check = TestCase()
     check.assertTrue(sample.hasChildReferences)
-    app = adsk.core.Application.get()
+    app = application()
     progress = app.userInterface.createProgressDialog()
     with backup_command() as entry, tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
         original = stack.enter_context(unsaved_sketch(app))
@@ -453,7 +467,7 @@ def check_linked_design(sample, require_nested=False):
 
 
 def run(context):
-    app = adsk.core.Application.get()
+    app = application()
     original = app.activeDocument
     report = Path(tempfile.gettempdir()) / 'UltimateBackupForFusionCheck.json'
     result = {'passed': False, 'sizes': {}}

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile, ZipInfo
 
-from export_checks import verify_format
+from UltimateBackupForFusion.export_checks import verify_format
 
 
 AP214 = b'AUTOMOTIVE_DESIGN { 1 0 10303 214 3 1 1 }'

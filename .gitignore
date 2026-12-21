@@ -39,6 +39,7 @@ xcuserdata/
 .claude/config-audit.log
 
 # ── editor and os ──
+UltimateBackupForFusion/.vscode/
 *.swp
 *.swo
 .DS_Store

@@ -2,27 +2,30 @@
 
 Export saved Autodesk Fusion designs to a local directory on macOS or Windows. Each run records the cloud versions it found, then reports which files it verified and which still need attention.
 
-[Changelog](docs/CHANGELOG.md) · [Add-in manifest](UltimateBackupForFusion.manifest) · [Development notes](CLAUDE.md)
+[Changelog](docs/CHANGELOG.md) · [Add-in manifest](UltimateBackupForFusion/UltimateBackupForFusion.manifest) · [Development notes](CLAUDE.md)
 
 ## installation
 
 Use an up-to-date Autodesk Fusion with the [cloud folder picker](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_CloudFolderDialog.htm) and its bundled Python. Sign in and select the hub you want to back up.
 
-If you already have this add-in installed under a different name, stop it in **Scripts and Add-Ins** and move its folder outside the add-ins directory before installing. Recheck **Run on Startup** after the rename.
+**Upgrading?** Stop the add-in in **Scripts and Add-Ins** first. Move the previous copy outside `AddIns`. If you work from a checkout, follow the [linked installation steps](docs/migrations/2026-12-21-fusion-install-folder.md) instead. Restart Fusion if the list still shows a blank version or the ribbon shows a gear. Recheck **Run on Startup** after upgrading.
 
-1. Copy the contents of this checkout into a folder named `UltimateBackupForFusion` in the appropriate add-ins directory. The folder name must match `UltimateBackupForFusion.py` and `UltimateBackupForFusion.manifest`. Both files belong directly inside it.
+1. Copy just the [**UltimateBackupForFusion/**](UltimateBackupForFusion/) folder from inside the repository into your system's add-ins directory. Leave the tests, docs and development tools behind.
 
    | system | add-ins directory |
    |---|---|
    | macOS | `~/Library/Application Support/Autodesk/Autodesk Fusion 360/API/AddIns/` |
    | Windows | `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\` |
 
-2. Open **Scripts and Add-Ins** in Fusion. Under **Add-Ins**, select **UltimateBackupForFusion** and click **Run**. **Run on Startup** is optional.
-3. In the **Design** workspace, open **Utilities**. The **Ultimate Backup** group sits beside **Add-Ins**.
+2. Check that `AddIns/UltimateBackupForFusion/UltimateBackupForFusion.manifest` and `UltimateBackupForFusion.py` sit side by side. There should be only one `UltimateBackupForFusion` folder under `AddIns`.
+3. Open **Scripts and Add-Ins** in Fusion. Under **Add-Ins**, select **UltimateBackupForFusion** and click **Run**. **Run on Startup** is optional.
+4. In the **Design** workspace, open **Utilities**. The **Ultimate Backup** group sits beside **Add-Ins**.
 
 ## run a backup
 
-1. Save edits and wait for uploads to finish. In **Design > Utilities > Ultimate Backup**, click the blue gear icon for **Run Backup**. You can also choose **Run Backup** from the group's menu.
+<img src="UltimateBackupForFusion/commands/backupCommand/resources/64x64.png" alt="Run Backup" width="48" align="right">
+
+1. Save edits and wait for uploads to finish. In **Design > Utilities > Ultimate Backup**, click **Run Backup**. Look for the blue cube with an orange download arrow. You can also choose **Run Backup** from the group's menu.
 2. Select **Specific Folder** and click **Choose Fusion folder** for a first run. This includes all subfolders. **Single Project** covers one project. **All Projects in Active Hub** covers the projects available in the current hub.
 3. **Fusion archive (F3D or F3Z)** and **STEP (AP242)** start checked. Select **STEP (AP214)** for CAD systems that need that protocol. Both STEP variants can be saved together. Expand **More formats** for the other 12 choices. A summary shows your additional selections when you collapse the group.
 4. Click **Choose backup directory** and select a writable local directory with room for the exports. On macOS, use a volume that supports hard links, such as APFS, so exports can be published without overwriting files.
@@ -102,7 +105,7 @@ The add-in exports the saved version identified during the scan. If a different 
 | `make test` or `python3 -m unittest discover -s tests -v` | Run unit and filesystem integration tests outside Fusion |
 | `make preflight` | Run the repository audits |
 | Add `tests/UltimateBackupForFusionCheck` under **Scripts** in Fusion and click **Run** | Export a temporary solid in all ten local formats, compare OBJ and STL dimensions, check both STEP schemas and compare the volumes after importing F3D and both STEP files |
-| Set `DEBUG = True` in `config.py` and restart the add-in | View details in the Text Commands window |
+| Set `DEBUG = True` in `UltimateBackupForFusion/config.py` and restart the add-in | View details in the Text Commands window |
 
 The Fusion check logs a pass or failure and the location of `UltimateBackupForFusionCheck.json` in the system temporary directory. For the following checks, select Python in **Text Commands** and substitute the absolute path to the checkout.
 
@@ -127,6 +130,8 @@ To test linked backups, open a saved assembly without unsaved edits and run this
 ```python
 import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
 ```
+
+Paths in this table are relative to the [install folder](UltimateBackupForFusion/).
 
 | path | purpose |
 |---|---|

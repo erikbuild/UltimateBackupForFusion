@@ -14,7 +14,7 @@ Run `make test` for Python unit and filesystem tests. The dialog, cloud API and 
 
 1. Test the add-in inside Fusion
    - In the Design workspace, open Utilities > Add-Ins > Scripts and Add-Ins
-   - In the Add-Ins tab, click the green "+" icon to add the add-in directory
+   - If the add-in is already listed, use that entry. Otherwise click "+" in the Add-Ins tab and select the inner `UltimateBackupForFusion/` folder. Keep that checkout out of `AddIns` to avoid a second registration.
    - Select the add-in from the list and click "Run"
    - In Design > Utilities > Ultimate Backup, click Run Backup to open the backup dialog
 
@@ -24,8 +24,14 @@ Run `make test` for Python unit and filesystem tests. The dialog, cloud API and 
 
 ### Project Structure
 
+Only the inner `UltimateBackupForFusion/` folder goes into Fusion. Code paths below are relative to it. The checkout keeps `tests/`, including the Fusion host check, alongside the install folder.
+
+For the ribbon PNGs, render the checkout's `docs/artwork/RunBackupSmall.svg` at 16 and 32 pixels for `16x16` and `16x16@2x`. Render `AddInIcon.svg` at 32 and 64 pixels for `32x32`, `32x32@2x` and `64x64`. Set the SVG width and height to the target size before rendering with `sips -s format png` and omit EXIF and XMP metadata.
+
 ```
 UltimateBackupForFusion/
+├── UltimateBackupForFusion.manifest # Fusion registration and version
+├── AddInIcon.svg                  # Scripts and Add-Ins icon
 ├── UltimateBackupForFusion.py       # Main entry point (run/stop)
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
 ├── backup.py                      # Selection and results
@@ -34,7 +40,6 @@ UltimateBackupForFusion/
 ├── export_checks.py               # Protocol, header and archive validation
 ├── cloud_export.py                # Online conversion requests and downloads
 ├── assembly_archive.py            # Linked assembly validation
-├── tests/                         # Python tests and UltimateBackupForFusionCheck
 ├── commands/                      # Command modules
 │   ├── __init__.py               # Registers and manages all commands
 │   └── backupCommand/            # Main backup functionality

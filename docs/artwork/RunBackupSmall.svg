@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <title>Run Backup</title>
+  <path fill="#164895" d="M6 .5 11.5 3.5V9L6 12 .5 9V3.5Z"/>
+  <path fill="#47c4fa" d="M6 .5 11.5 3.5 6 6.5 .5 3.5Z"/>
+  <path fill="#1487de" d="M.5 3.5 6 6.5V12L.5 9Z"/>
+  <path fill="none" stroke="#d4f7ff" d="M1 3.5 6 6.5 11 3.5M6 6.5V12"/>
+  <path fill="none" stroke="#16416b" stroke-linejoin="round" d="M6 .5 11.5 3.5V9L6 12 .5 9V3.5Z"/>
+  <path fill="#205386" d="M0 11h2v3h12v-3h2v4l-1 1H1l-1-1Z"/>
+  <path fill="#fff" d="M10 4h4v3h2v2l-4 4.5L7 8.5V7h3Z"/>
+  <path fill="#ff8000" d="M11 5h2v3h3l-4 4-4-4h3Z"/>
+</svg>

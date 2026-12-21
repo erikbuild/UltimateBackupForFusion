@@ -9,8 +9,8 @@ from threading import Event, Timer
 import unittest
 from zipfile import ZipFile
 
-import backup_paths
-from backup_paths import create_run, unique_name, verify_export
+from UltimateBackupForFusion import backup_paths
+from UltimateBackupForFusion.backup_paths import create_run, unique_name, verify_export
 
 
 class BackupNames(unittest.TestCase):

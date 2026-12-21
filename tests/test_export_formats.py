@@ -2,7 +2,7 @@
 # ABOUTME: Verifies per-format filenames and rejects unknown export types.
 import unittest
 
-from export_formats import FORMATS, output_suffix
+from UltimateBackupForFusion.export_formats import FORMATS, output_suffix
 
 
 class BackupFormats(unittest.TestCase):

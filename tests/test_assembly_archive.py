@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from assembly_archive import verify_archive
+from UltimateBackupForFusion.assembly_archive import verify_archive
 
 
 ROOT = 'urn:adsk.wipprod:fs.file:vf.assembly?version=3'

@@ -8,7 +8,7 @@ JSON reports before and after export.
 
 | path | app | stack | role |
 |---|---|---|---|
-| `.` | Ultimate Backup for Fusion | Python, Fusion API | registers the backup command through `UltimateBackupForFusion.py` |
+| `UltimateBackupForFusion/` | Ultimate Backup for Fusion | Python, Fusion API | registers the backup command through `UltimateBackupForFusion.py` |
 
 Fusion loads `UltimateBackupForFusion.manifest` from the add-in folder and supplies
 the `adsk` modules. Use the installation and usage steps in [README.md](README.md)
@@ -161,6 +161,11 @@ changelogs are owned per app (`apps/*/docs/CHANGELOG.md`); this section is for c
 decisions.
 
 <!-- add entries below -->
+
+- 2026-12-21 - Fusion 2707.1.38 on macOS listed both an AddIns symlink and
+  its resolved path after restart. Hiding the duplicate lasted one session.
+  Moving the symlink out of AddIns and keeping the direct checkout registration
+  left one running command. Use one installation route per checkout.
 
 - 2026-12-21 - In Fusion 2707.1.23 on macOS, the Python STEP exporter inherited
   the last protocol chosen by the desktop translator. The same solid produced

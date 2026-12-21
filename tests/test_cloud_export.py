@@ -7,8 +7,7 @@ from threading import Event, Timer
 import time
 import unittest
 
-import cloud_export
-import backup_paths
+from UltimateBackupForFusion import backup_paths, cloud_export
 
 
 LINEAGE = 'urn:adsk.wipprod:dm.lineage:AbcdEfG_hijkLMNOPqrs-t'

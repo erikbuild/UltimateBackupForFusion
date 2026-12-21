@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <title>Ultimate Backup for Fusion</title>
+  <defs>
+    <linearGradient id="top" x2="0" y2="1">
+      <stop stop-color="#98edff"/>
+      <stop offset="1" stop-color="#38bcf4"/>
+    </linearGradient>
+    <linearGradient id="left" x2="0" y2="1">
+      <stop stop-color="#209fea"/>
+      <stop offset="1" stop-color="#1463c6"/>
+    </linearGradient>
+    <linearGradient id="right" x2="0" y2="1">
+      <stop stop-color="#1761bf"/>
+      <stop offset="1" stop-color="#173b88"/>
+    </linearGradient>
+    <linearGradient id="arrow" x2="0" y2="1">
+      <stop stop-color="#ffc341"/>
+      <stop offset="1" stop-color="#ff7815"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#right)" d="M25 4 45 14.5v21L25 46 5 35.5v-21Z"/>
+  <path fill="url(#left)" d="M5 14.5 25 25v21L5 35.5Z"/>
+  <path fill="url(#top)" d="M25 4 45 14.5 25 25 5 14.5Z"/>
+  <path fill="none" stroke="#e3faff" stroke-width="2.5" d="M5 14.5 25 25 45 14.5M25 25v21"/>
+  <path fill="none" stroke="#123d70" stroke-width="3" stroke-linejoin="round" d="M25 4 45 14.5v21L25 46 5 35.5v-21Z"/>
+  <path fill="#205386" d="M4 46a3 3 0 0 1 6 0v8h44v-6a3 3 0 0 1 6 0v7a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5Z"/>
+  <path fill="url(#arrow)" stroke="#fff" stroke-width="6" stroke-linejoin="round" d="M41 21h11v13h8L46.5 49 33 34h8Z"/>
+  <path fill="url(#arrow)" stroke="#a2440d" stroke-width="2" stroke-linejoin="round" d="M41 21h11v13h8L46.5 49 33 34h8Z"/>
+</svg>
