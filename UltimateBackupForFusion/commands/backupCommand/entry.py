@@ -634,10 +634,11 @@ def export_file(target, formats, progressDialog, cloud_paused=False):
         if not data_file.isComplete:
             raise ValueError('Fusion is still processing this version. Retry when the upload completes.')
 
-        if 'fusion' in formats:
-            try:
-                linked = data_file.hasChildReferences
-            except Exception as error:
+        try:
+            linked = data_file.hasChildReferences
+        except Exception as error:
+            linked = True
+            if 'fusion' in formats:
                 outcomes['fusion'] = {'success': False, 'error': f'Cannot check external references: {error}'}
         remaining = backup.design_formats([name for name in formats if name not in outcomes], linked)
         if cloud_paused:
@@ -689,9 +690,18 @@ def export_file(target, formats, progressDialog, cloud_paused=False):
                     export_info['close_error'] = 'Document was modified during export and was left open.'
                 elif not doc.close(False):
                     export_info['close_error'] = 'Fusion could not close the document.'
+                else:
+                    progressDialog.message = 'Waiting for Fusion to finish closing the design...'
+                    backup.wait_for_cleanup(linked, lambda: check_cancelled(progressDialog))
             except Exception as error:
                 export_info['close_error'] = str(error) or 'Fusion could not close the document.'
     return export_info
+
+
+def check_cancelled(progress):
+    """Allow Fusion to deliver cancellation and finish pending UI work."""
+    adsk.doEvents()
+    return progress.wasCancelled
 
 
 def export_assembly(doc, version_id, temporary, progress):
@@ -706,8 +716,7 @@ def export_assembly(doc, version_id, temporary, progress):
         raise ValueError('Fusion could not resolve the assembly references.')
 
     def cancelled():
-        adsk.doEvents()
-        return progress.wasCancelled
+        return check_cancelled(progress)
 
     with tempfile.TemporaryDirectory(prefix='UltimateBackupForFusion-') as directory:
         progress.message = f'Waiting for Fusion to package {doc.name} as F3Z...'
@@ -812,8 +821,7 @@ def export_design(design, base_path, formats, version_id=None, progress=None):
     def cancelled():
         if progress is None:
             return False
-        adsk.doEvents()
-        return progress.wasCancelled
+        return check_cancelled(progress)
 
     doc = design.parentDocument
     outcomes = {}

@@ -7,6 +7,7 @@
 - backup: the Fusion archive option automatically downloads and verifies F3Z packages for linked assemblies and flags any that still need manual export.
 
 ### changed
+- backup: after closing a design, the add-in lets Fusion process cleanup before opening the next one. Linked assemblies get more time. You can cancel during the pause.
 - licensing: Ultimate Backup for Fusion is available under the GNU GPL, version 3 or later. The install folder includes the license, notice and the project's own Fusion event handlers.
 - installation: version 1.0.0 installs from the [inner UltimateBackupForFusion folder](../README.md#installation). Look for the blue cube with an orange download arrow in the add-in list and on the ribbon.
 - In the Design workspace, use **Utilities > Ultimate Backup > Run Backup** to open the backup dialog.

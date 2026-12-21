@@ -162,6 +162,12 @@ decisions.
 
 <!-- add entries below -->
 
+- 2026-12-21 - In Fusion 2707.1.38 on macOS, the last of 43 opens overlapped
+  a disposal worker after closing a linked design. That worker aborted in
+  DocumentCloseContext::dispose while the main thread exported STEP. The
+  first 22 opens with a cancellable pause showed no overlap. Fusion gives
+  no guarantee that a background worker has finished when close returns.
+
 - 2026-12-21 - Fusion 2707.1.38 on macOS listed both an AddIns symlink and
   its resolved path after restart. Hiding the duplicate lasted one session.
   Moving the symlink out of AddIns and keeping the direct checkout registration

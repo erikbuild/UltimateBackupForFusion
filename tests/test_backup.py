@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -70,6 +71,29 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(valid_selection('single_project', None, 'folder-id'))
         self.assertFalse(valid_selection('folder', 'project-id', None))
         self.assertFalse(valid_selection('unknown', 'project-id', 'folder-id'))
+
+
+class CleanupTests(unittest.TestCase):
+    def test_linked_designs_get_more_cleanup_time(self):
+        for linked, duration in ((False, 0.5), (True, 2.5)):
+            with self.subTest(linked=linked):
+                start = time.monotonic()
+                backup.wait_for_cleanup(linked, lambda: False)
+                elapsed = time.monotonic() - start
+
+                self.assertGreaterEqual(elapsed, duration)
+                self.assertLess(elapsed, duration + 1)
+
+    def test_cancellation_during_cleanup_ends_the_wait_promptly(self):
+        start = time.monotonic()
+
+        def cancelled():
+            return time.monotonic() - start >= 0.05
+
+        backup.wait_for_cleanup(True, cancelled)
+        elapsed = time.monotonic() - start
+        self.assertGreaterEqual(elapsed, 0.05)
+        self.assertLess(elapsed, 0.5)
 
 
 class InventoryTests(unittest.TestCase):

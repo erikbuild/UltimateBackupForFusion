@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+import time
 from collections import Counter
 from uuid import uuid4
 
@@ -65,6 +66,16 @@ def design_formats(formats, linked):
         extensions.append('f3z' if linked else 'f3d')
     # Finish local files and the native archive before starting optional cloud conversions.
     return sorted(extensions, key=CLOUD_FORMATS.__contains__)
+
+
+def wait_for_cleanup(linked, cancelled):
+    """Give Fusion time to dispose of a closed document between exports."""
+    deadline = time.monotonic() + (2.5 if linked else 0.5)
+    while not cancelled():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.05, remaining))
 
 
 def format_failure(name, error):
