@@ -31,8 +31,8 @@ def backup_command():
     try:
         sys.modules[name] = package
         spec.loader.exec_module(package)
-        TestCase().assertEqual(package.commands.backupCommand.CMD_NAME, 'Run Backup')
-        yield package.commands.backupCommand
+        TestCase().assertEqual(package.commands.backup.CMD_NAME, 'Run Backup')
+        yield package.commands.backup
     finally:
         for key in list(sys.modules):
             if key == name or key.startswith(name + '.'):
@@ -42,6 +42,43 @@ def backup_command():
 def application():
     import adsk.core
     return adsk.core.Application.get()
+
+
+def check_events():
+    """Verify that each callback lives as long as its registration scope."""
+    import adsk
+    import time
+    from uuid import uuid4
+
+    check = TestCase()
+    app = application()
+    with backup_command() as entry:
+        event_id = 'UltimateBackupCheck_' + uuid4().hex
+        event = app.registerCustomEvent(event_id)
+        check.assertIsNotNone(event)
+        handlers = []
+        received = []
+
+        def deliver(label):
+            app.fireCustomEvent(event_id, label)
+            deadline = time.monotonic() + 5
+            while ('command', label) not in received and time.monotonic() < deadline:
+                adsk.doEvents()
+            check.assertIn(('command', label), received)
+
+        try:
+            entry.events.add_handler(event, lambda args: received.append(('addin', args.additionalInfo)))
+            entry.events.add_handler(event, lambda args: received.append(('command', args.additionalInfo)),
+                                    local_handlers=handlers)
+            deliver('running')
+            entry.events.clear_handlers()
+            deliver('stopped')
+            check.assertCountEqual(received, [('addin', 'running'), ('command', 'running'), ('command', 'stopped')])
+        finally:
+            entry.events.clear_handlers()
+            handlers.clear()
+            app.unregisterCustomEvent(event_id)
+    print('PASS - backup event lifetimes')
 
 
 def check_ribbon(running=True):
@@ -56,6 +93,7 @@ def check_ribbon(running=True):
     # A tab can retain an invalid collection slot after a panel is deleted.
     matches = [panel for panel in workspace.toolbarPanels if panel.controls.itemById(command_id)]
     if not running:
+        check.assertNotEqual(ui.activeCommand, command_id, 'Run Backup stayed open after shutdown')
         check.assertEqual(matches, [])
         check.assertIsNone(workspace.toolbarPanels.itemById(panel_id))
         check.assertIsNone(ui.commandDefinitions.itemById(command_id))
@@ -472,6 +510,8 @@ def run(context):
     report = Path(tempfile.gettempdir()) / 'UltimateBackupForFusionCheck.json'
     result = {'passed': False, 'sizes': {}}
     try:
+        if context != 'cloud':
+            check_events()
         with ExitStack() as stack:
             if original:
                 stack.callback(restore_document, original)

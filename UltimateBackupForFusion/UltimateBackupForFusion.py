@@ -1,26 +1,22 @@
-# ABOUTME: Starts and stops Ultimate Backup for Fusion.
-# ABOUTME: Registers the backup command and clears its event handlers on shutdown.
-# Assuming you have not changed the general structure of the template no modification is needed in this file.
-from . import commands
-from .lib import fusionAddInUtils as futil
+# ABOUTME: Exposes the Run Backup command to Fusion's add-in manager.
+# ABOUTME: Always removes the ribbon controls when Fusion stops the add-in.
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+from . import commands, events
 
 
 def run(context):
     try:
-        # This will run the start function in each of your commands as defined in commands/__init__.py
-        commands.start()
-
-    except:
-        futil.handle_error('run')
+        commands.backup.start()
+    except Exception:
+        events.handle_error('Run Backup registration')
 
 
 def stop(context):
     try:
-        # Remove all of the event handlers your app has created
-        futil.clear_handlers()
-
-        # This will run the start function in each of your commands as defined in commands/__init__.py
-        commands.stop()
-
-    except:
-        futil.handle_error('stop')
+        try:
+            events.clear_handlers()
+        finally:
+            commands.backup.stop()
+    except Exception:
+        events.handle_error('Run Backup shutdown')

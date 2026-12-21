@@ -9,8 +9,7 @@ import platform
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from ...lib import fusionAddInUtils as futil
-from ... import assembly_archive, backup, backup_paths, cloud_export, config, export_checks, export_formats
+from ... import assembly_archive, backup, backup_paths, cloud_export, config, events, export_checks, export_formats
 
 app = adsk.core.Application.get()
 ui = app.userInterface
@@ -57,8 +56,8 @@ def start():
     panels = workspace.toolbarTabs.itemById(TAB_ID).toolbarPanels
 
     cmd_def = ui.commandDefinitions.addButtonDefinition(CMD_ID, CMD_NAME, CMD_Description, ICON_FOLDER)
-    futil.add_handler(cmd_def.commandCreated, command_created)
-    futil.add_handler(app.registerCustomEvent(BACKUP_EVENT), run_backup)
+    events.add_handler(cmd_def.commandCreated, command_created)
+    events.add_handler(app.registerCustomEvent(BACKUP_EVENT), run_backup)
 
     panel = panels.itemById(PANEL_ID)
     if not panel:
@@ -71,6 +70,8 @@ def start():
 def stop():
     """Executed when add-in is stopped."""
     pending_backup.clear()
+    if ui.activeCommand == CMD_ID:
+        ui.terminateActiveCommand()
     app.unregisterCustomEvent(BACKUP_EVENT)
     workspace = ui.workspaces.itemById(WORKSPACE_ID)
     panel = workspace.toolbarPanels.itemById(PANEL_ID)
@@ -87,7 +88,7 @@ def stop():
 
 def command_created(args: adsk.core.CommandCreatedEventArgs):
     """Called when user clicks the button in the UI."""
-    futil.log(f'{CMD_NAME} Command Created Event')
+    events.log(f'{CMD_NAME} Command Created Event')
     if pending_backup.clear():
         ui.messageBox('The previous backup did not start. Select the scope and destination again.', ADDIN_TITLE)
 
@@ -178,10 +179,10 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
     output_button.isFullWidth = True
 
     # Connect to events
-    futil.add_handler(args.command.execute, command_execute, local_handlers=local_handlers)
-    futil.add_handler(args.command.inputChanged, command_input_changed, local_handlers=local_handlers)
-    futil.add_handler(args.command.validateInputs, command_validate_input, local_handlers=local_handlers)
-    futil.add_handler(args.command.destroy, command_destroy, local_handlers=local_handlers)
+    events.add_handler(args.command.execute, command_execute, local_handlers=local_handlers)
+    events.add_handler(args.command.inputChanged, command_input_changed, local_handlers=local_handlers)
+    events.add_handler(args.command.validateInputs, command_validate_input, local_handlers=local_handlers)
+    events.add_handler(args.command.destroy, command_destroy, local_handlers=local_handlers)
 
 
 def populate_projects(dropdown: adsk.core.DropDownCommandInput):
@@ -202,7 +203,7 @@ def populate_projects(dropdown: adsk.core.DropDownCommandInput):
         project_ids.clear()
         dropdown.listItems.clear()
         dropdown.listItems.add('(Error loading projects)', False)
-        futil.log(f'Error populating projects: {str(e)}')
+        events.log(f'Error populating projects: {str(e)}')
 
 
 def dropdown_id(dropdown, identifiers):
@@ -216,7 +217,7 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
 
     changed_input = args.input
     inputs = args.inputs
-    futil.log(f'{CMD_NAME} Input Changed: {changed_input.id}')
+    events.log(f'{CMD_NAME} Input Changed: {changed_input.id}')
 
     if changed_input.id.startswith('format_'):
         inputs = changed_input.parentCommand.commandInputs
@@ -300,7 +301,7 @@ def command_validate_input(args: adsk.core.ValidateInputsEventArgs):
 
 def command_execute(args: adsk.core.CommandEventArgs):
     """Queue work so document changes run outside the command transaction."""
-    futil.log(f'{CMD_NAME} Command Execute Event')
+    events.log(f'{CMD_NAME} Command Execute Event')
     settings = command_settings(args.command.commandInputs)
     if backup_running or pending_backup or not settings:
         args.executeFailed = True
@@ -404,14 +405,14 @@ def execute_backup(backup_settings):
                 else:  # Linux
                     subprocess.run(['xdg-open', output_folder])
             except Exception as e:
-                futil.log(f'Failed to open folder: {str(e)}')
+                events.log(f'Failed to open folder: {str(e)}')
 
     except Exception as e:
         if progressDialog:
             progressDialog.hide()
         location = backup_settings.get('directory', backup_settings['output_dir'])
         ui.messageBox(f'Backup failed: {e}\n\nDestination: {location}', ADDIN_TITLE)
-        futil.log(f'Backup error: {str(e)}')
+        events.log(f'Backup error: {str(e)}')
 
 
 def folder_path(folder):
@@ -551,7 +552,7 @@ def create_pre_export_report(analysis_data, settings):
         'selected_formats': settings['formats']
     }
     report_path = backup.write_report(settings['directory'], 'analysis', settings['timestamp'], report_data)
-    futil.log(f'Pre-export report created: {report_path}')
+    events.log(f'Pre-export report created: {report_path}')
     return report_path
 
 
@@ -679,7 +680,7 @@ def export_file(target, formats, progressDialog, cloud_paused=False):
         outcomes.update(backup.unfinished_exports(remaining, outcomes, error))
         export_info['status'] = 'failed'
         export_info['error'] = str(error)
-        futil.log(f'Export failed for {target["name"]}: {error}')
+        events.log(f'Export failed for {target["name"]}: {error}')
     finally:
         # Always close the document if it was opened
         if owned and doc.isValid:
@@ -860,7 +861,7 @@ def export_design(design, base_path, formats, version_id=None, progress=None):
         except Exception as error:
             failure = backup.format_failure(name, error)
             outcomes[name] = {**failure, 'path': str(path) if path else None}
-            futil.log(f'{name.upper()} export failed for {path}: {error}')
+            events.log(f'{name.upper()} export failed for {path}: {error}')
             if failure.get('timed_out'):
                 outcomes.update(backup.unfinished_exports(formats, outcomes, backup.CLOUD_PAUSED))
                 break
@@ -871,12 +872,12 @@ def create_post_export_report(export_results, settings):
     """Create a JSON report of export results."""
     # Save in the timestamped directory
     report_path = backup.write_report(settings['directory'], 'results', settings['timestamp'], export_results)
-    futil.log(f'Post-export report created: {report_path}')
+    events.log(f'Post-export report created: {report_path}')
     return report_path
 
 
 def command_destroy(args: adsk.core.CommandEventArgs):
     """Called when the command terminates."""
-    futil.log(f'{CMD_NAME} Command Destroy Event')
+    events.log(f'{CMD_NAME} Command Destroy Event')
     global local_handlers
     local_handlers = []

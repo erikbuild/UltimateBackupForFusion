@@ -1,5 +1,6 @@
 # ABOUTME: Checks the files Fusion needs to discover Ultimate Backup for Fusion.
 # ABOUTME: Validates the package name, script, manifest and icon together.
+import hashlib
 import json
 from modulefinder import ModuleFinder
 from pathlib import Path
@@ -17,6 +18,18 @@ ADDIN = ROOT / 'UltimateBackupForFusion'
 
 
 class FusionInstallation(unittest.TestCase):
+    def test_install_folder_includes_the_project_license_and_grant(self):
+        license_text = (ROOT / 'LICENSE').read_bytes()
+        # https://www.gnu.org/licenses/gpl-3.0.txt, allowing for Git's Windows checkout settings.
+        self.assertEqual(hashlib.sha256(license_text.replace(b'\r\n', b'\n')).hexdigest(),
+                         '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986')
+        self.assertEqual((ADDIN / 'LICENSE').read_bytes(), license_text)
+        self.assertIn('GPL-3.0-or-later', (ADDIN / 'NOTICE').read_text(encoding='utf-8'))
+        for module in ('UltimateBackupForFusion.py', 'commands/__init__.py', 'config.py', 'events.py'):
+            with self.subTest(module=module):
+                self.assertIn('# SPDX-License-Identifier: GPL-3.0-or-later',
+                              (ADDIN / module).read_text(encoding='utf-8').splitlines()[:3])
+
     def test_run_backup_icons_match_their_ribbon_sizes(self):
         icons = ADDIN / 'commands' / 'backupCommand' / 'resources'
         for name, size in [('16x16', 16), ('16x16@2x', 32), ('32x32', 32), ('32x32@2x', 64), ('64x64', 64)]:
@@ -47,14 +60,12 @@ class FusionInstallation(unittest.TestCase):
                 ADDIN, Path(destination) / ADDIN.name,
                 ignore=shutil.ignore_patterns('__pycache__', '.vscode'),
             )
-            self.assertEqual({p.name for p in installed.iterdir() if p.is_dir()}, {'commands', 'lib'})
+            self.assertEqual({p.name for p in installed.iterdir() if p.is_dir()}, {'commands'})
             for module in (
                 'commands/__init__.py',
                 'commands/backupCommand/__init__.py',
                 'commands/backupCommand/entry.py',
-                'lib/fusionAddInUtils/__init__.py',
-                'lib/fusionAddInUtils/event_utils.py',
-                'lib/fusionAddInUtils/general_utils.py',
+                'events.py',
             ):
                 with self.subTest(module=module):
                     self.assertTrue((installed / module).is_file(), module)
@@ -75,10 +86,10 @@ assert len(export_formats.FORMATS) == 15
             # Fusion loads the entry script as a package. ModuleFinder needs
             # explicit package files to trace its imports without executing adsk.
             shutil.copyfile(installed / (installed.name + '.py'), installed / '__init__.py')
-            (installed / 'lib/__init__.py').touch()
             finder = ModuleFinder(path=[destination])
             finder.import_hook(installed.name)
             self.assertIn(f'{installed.name}.commands.backupCommand.entry', finder.modules)
+            self.assertIn(f'{installed.name}.events', finder.modules)
             self.assertEqual([m for m in finder.any_missing() if m.startswith(installed.name + '.')], [])
 
     def test_host_check_has_a_matching_script_package(self):

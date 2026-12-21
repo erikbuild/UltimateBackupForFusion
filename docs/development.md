@@ -1,0 +1,64 @@
+# development and testing
+
+Run the offline tests before testing inside Fusion. The host checks exercise real documents and translators using the add-in from this checkout.
+
+[Installation](../README.md#installation) · [Link a checkout](migrations/2026-12-21-fusion-install-folder.md) · [Add-in lifecycle](../CLAUDE.md)
+
+## local checks
+
+| command or action | purpose |
+|---|---|
+| `make test` or `python3 -m unittest discover -s tests -v` | Run unit and filesystem integration tests outside Fusion |
+| `make preflight` | Run the repository audits |
+| Add `tests/UltimateBackupForFusionCheck` under **Scripts** in Fusion and click **Run** | Check event lifetimes, export a temporary solid in all ten local formats, compare OBJ and STL dimensions, check both STEP schemas and compare the volumes after importing F3D and both STEP files |
+| Check `DEBUG = True` in `UltimateBackupForFusion/config.py` and restart the add-in | View details in the Text Commands window |
+
+The Fusion check logs a pass or failure and the location of `UltimateBackupForFusionCheck.json` in the system temporary directory. For the following checks, select Python in **Text Commands** and substitute the absolute path to the checkout.
+
+### ribbon and events
+
+With the add-in running, check that **Run Backup** appears once, immediately after **Add-Ins** on **Utilities**, and is visible by default.
+
+```python
+import runpy; checks = runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py'); checks['check_ribbon']()
+```
+
+Run `checks['check_events']()` to test event handling alone. The add-in callback should stop after cleanup while the dialog callback still receives the second event.
+
+Stop the add-in in **Scripts and Add-Ins** and run `checks['check_blocked_start']()`. It checks that the dialog, button, empty group and command definition are gone, then temporarily reserves the command ID to verify that a failed start leaves no group. Start the add-in again, wait for the ribbon button to appear and repeat `checks['check_ribbon']()`. Each check prints **PASS** on success.
+
+To test shutdown with the dialog open, click **Run Backup** and leave the dialog open. Stop the add-in from the Python console using its `Script` object's `stop()` method, then run `checks['check_ribbon'](False)`. Restart the add-in and confirm you can open and cancel the dialog.
+
+## online checks
+
+These checks contact Autodesk and may trigger export emails. Use designs you have permission to export.
+
+To test all 15 choices together, open a saved, standalone, single-part design without unsaved edits. Run `checks['check_all_formats'](adsk.core.Application.get().activeDocument.dataFile)`. This requests five real Autodesk conversions, checks both JSON reports and removes the temporary exports when finished.
+
+The optional online test below scans an Autodesk sample folder, tests export with the sample closed and open, and checks that a separate unsaved sketch survives. It also checks that a paused cloud conversion allows the F3D to finish.
+
+```python
+import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['run']('cloud')
+```
+
+To test linked backups, open a saved assembly without unsaved edits and run this in the Python console. The test requests a real cloud export, verifies its links and checks that a blocked F3Z path preserves an existing file and allows STEP to succeed. It leaves the assembly open.
+
+```python
+import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
+```
+
+## key files
+
+Paths in this table are relative to the [install folder](../UltimateBackupForFusion/).
+
+| path | purpose |
+|---|---|
+| `UltimateBackupForFusion.py` | start and stop the add-in |
+| `commands/backupCommand/entry.py` | Fusion dialog, cloud inventory and document lifecycle |
+| `backup.py` | scope validation, outcome totals and JSON reports |
+| `backup_paths.py` | local file naming and export checks |
+| `export_formats.py` | ordered choices, defaults, cloud labels and filename suffixes |
+| `export_checks.py` | STEP protocols, file signatures and package integrity |
+| `cloud_export.py` | saved design identifiers and download handling for online conversions |
+| `assembly_archive.py` | F3Z manifests, versioned links and nested file integrity |
+| `events.py` | Fusion callback registration, cleanup and diagnostics |

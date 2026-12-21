@@ -8,7 +8,7 @@ Ultimate Backup for Fusion offers 15 design export choices and writes JSON inven
 
 ## Development Environment
 
-Run `make test` for Python unit and filesystem tests. The dialog, cloud API and document operations require Fusion. See [README.md](README.md) for installation and the local and online Fusion checks.
+Run `make test` for Python unit and filesystem tests. The dialog, cloud API and document operations require Fusion. See the [installation steps](README.md#installation) and [local and online Fusion checks](docs/development.md).
 
 ### Testing the Add-in
 
@@ -40,13 +40,12 @@ UltimateBackupForFusion/
 ├── export_checks.py               # Protocol, header and archive validation
 ├── cloud_export.py                # Online conversion requests and downloads
 ├── assembly_archive.py            # Linked assembly validation
-├── commands/                      # Command modules
-│   ├── __init__.py               # Registers and manages all commands
-│   └── backupCommand/            # Main backup functionality
-└── lib/
-    └── fusionAddInUtils/         # Utility library
-        ├── general_utils.py      # Logging and error handling
-        └── event_utils.py        # Event handler management
+├── events.py                      # Fusion callback lifetimes and diagnostics
+├── LICENSE                        # GNU GPL version 3
+├── NOTICE                         # Copyright and version 3 or later grant
+└── commands/                      # Command modules
+    ├── __init__.py                # Exposes the backup command
+    └── backupCommand/             # Main backup functionality
 ```
 
 ## Architecture
@@ -54,13 +53,11 @@ UltimateBackupForFusion/
 ### Add-in Lifecycle
 
 1. **Startup** (`UltimateBackupForFusion.py:run()`):
-   - Calls `commands.start()` which invokes `start()` in each command module
-   - Each command registers UI elements and event handlers
+   - Calls `commands.backup.start()` to register the button and event handlers
 
 2. **Shutdown** (`UltimateBackupForFusion.py:stop()`):
-   - Calls `futil.clear_handlers()` to remove all global event handlers
-   - Calls `commands.stop()` which invokes `stop()` in each command module
-   - Each command cleans up UI elements
+   - Calls `events.clear_handlers()` to remove all add-in event handlers
+   - Calls `commands.backup.stop()` even if a handler could not be removed
 
 ### Command Pattern
 
@@ -73,15 +70,14 @@ All commands follow a standard pattern (see `commands/backupCommand/entry.py`):
    - `command_input_changed()`: React to UI input changes
    - `command_validate_input()`: Validate inputs before allowing OK button
    - `command_destroy()`: Cleanup when command terminates
-4. **stop()** unregisters the custom event and removes the button, empty panel and command definition
+4. **stop()** closes the Run Backup dialog if active, unregisters the custom event and removes the button, empty panel and command definition
 
 ### Event Handler Management
 
-The `fusionAddInUtils` library provides critical event handler utilities:
-
-- **Global handlers** (`_handlers` list in `event_utils.py`): Automatically managed, cleared on shutdown
-- **Local handlers** (passed via `local_handlers=` parameter): Command-specific, cleared on command destroy
-- Always use `futil.add_handler()` to register event handlers - this prevents garbage collection
+Register Fusion callbacks through `events.add_handler()`. Cleanup callbacks retain
+the add-in's event handlers until shutdown. For dialog events, pass
+`local_handlers=` and clear that list on destroy. Log unexpected callback
+errors to Fusion's application log, including when the UI is unavailable.
 
 ### Backup Command Architecture
 
@@ -113,21 +109,17 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
   - `DEBUG`: Controls logging verbosity
   - `ADDIN_NAME`: Auto-derived from directory name
   - `COMPANY_NAME`: Used in unique ID generation
-  - Palette IDs for UI palettes
 
 ## Adding New Commands
 
 1. Follow the registration pattern in `backupCommand/`
 2. Modify `entry.py` with your command logic
-3. Import the new command in `commands/__init__.py`:
-   ```python
-   from .myNewCommand import entry as myNewCommand
-   ```
-4. Add to the `commands` list in `commands/__init__.py`
+3. Import the command module in `commands/__init__.py`
+4. Register and stop it in `UltimateBackupForFusion.py`
 
 ## Important Notes
 
 - All command/UI element IDs must be unique - use `config.COMPANY_NAME` and `config.ADDIN_NAME` as prefixes
-- Event handlers must be kept in a list (global `_handlers` or local `local_handlers`) to prevent garbage collection
+- Keep event handlers alive for the full lifetime of their registration
 - The Fusion 360 API requires absolute paths for file operations
 - [Document.close](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Document_close.htm) is unavailable during a command event. Use the queued custom event for document operations.

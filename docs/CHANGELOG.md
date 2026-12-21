@@ -7,9 +7,11 @@
 - backup: the Fusion archive option automatically downloads and verifies F3Z packages for linked assemblies and flags any that still need manual export.
 
 ### changed
+- licensing: Ultimate Backup for Fusion is available under the GNU GPL, version 3 or later. The install folder includes the license, notice and the project's own Fusion event handlers.
 - installation: version 1.0.0 installs from the [inner UltimateBackupForFusion folder](../README.md#installation). Look for the blue cube with an orange download arrow in the add-in list and on the ribbon.
 - In the Design workspace, use **Utilities > Ultimate Backup > Run Backup** to open the backup dialog.
 - The add-in is named **Ultimate Backup for Fusion**. Use `UltimateBackupForFusion` for the [installation folder](../README.md#installation), Python entry point and manifest.
 
 ### fixed
+- ribbon: stopping the add-in closes an open Run Backup dialog so you can start it again without restarting Fusion.
 - backup: select a Fusion folder directly, preserve open documents and saved versions, and identify incomplete exports, cancelled runs and linked assemblies that need F3Z.
