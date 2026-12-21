@@ -26,3 +26,17 @@ Use Python's standard library and the supplied Fusion API on macOS and Windows. 
 ## linked design evidence
 
 Three saved assemblies reproduced the same rejection on a second cloud request. Each package has a linked object typed `zip` with a `.zip.f3d` name, Fusion metadata and matching versioned links. Pin that case and rejection of unrelated ZIP files in `tests/test_assembly_archive.py` before changing `assembly_archive.py`. Verify the returned packages against the open documents' reference graphs, publish only validated files and keep the existing STEP results.
+
+## recovery review
+
+1. Pin the remaining filesystem guards and live command checks. Exercise damaged reports, a replaced log, symlinked folders, material files, interrupted designs and preserved results.
+2. Hash verified staging files and flush the checkpoint immediately before publication. Keep the existing no-replace publish. Mark temporary export directories clearly and report leftovers without removing them.
+3. After two unfinished openings of the same item, keep its verified formats and report a failure for missing formats on the next pass. Continue the rest in inventory order. A subsequent explicit resume can retry the isolated design.
+4. Check both sides of publication with real files. Rerun the host checks, local suite, mutation checks and independent review before merging.
+
+## interrupted recovery passes
+
+1. Reproduce a second interruption after skipping a design. Keep deferred work isolated through cancellations and crashes until the full inventory has been visited. Identify the affected design in the confirmation.
+2. Exercise checkpoint order and temporary names through real file operations and the Fusion host check, including an Inventor package and a refused checkpoint.
+3. Test interrupted mesh publication and concurrent scan and export errors. Provide recovery instructions for the affected directory and surface the reason for an interruption before scan errors.
+4. Test the final completion message with both kinds of errors, reject malformed error entries before creating a log and exercise the production paths for writing deferrals and assigning Inventor destinations. Check the deferred outcome in the Fusion sample run.

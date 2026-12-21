@@ -4,15 +4,16 @@
 import math
 from pathlib import Path
 import re
+import shutil
 import stat
 import time
 
 if __package__:
     from .backup_paths import check_command_path, DownloadTimeout
-    from .export_formats import FORMATS
+    from .export_formats import FORMATS, output_path
 else:
     from backup_paths import check_command_path, DownloadTimeout
-    from export_formats import FORMATS
+    from export_formats import FORMATS, output_path
 
 
 def _check_format(format_id):
@@ -54,6 +55,17 @@ def _download(directory, extensions):
             candidate = path, info.st_ino, info.st_size, info.st_mtime_ns
             pending = pending or not info.st_size
     return None if pending else candidate
+
+
+def stage_download(source, staging, base_path, format_id):
+    """Give the staged file and its destination the same checkpoint name."""
+    destination = output_path(base_path, format_id, package=source.suffix.lower() == '.zip')
+    temporary = Path(staging) / destination.name
+    info = source.stat()
+    shutil.copyfile(source, temporary)
+    if source.stat().st_mtime_ns != info.st_mtime_ns or temporary.stat().st_size != info.st_size:
+        raise OSError('The download changed while Fusion was exporting it.')
+    return temporary, destination
 
 
 def wait_for_download(format_id, directory, cancelled, timeout=300):

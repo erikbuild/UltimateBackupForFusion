@@ -29,7 +29,7 @@ The add-in checks each file before publishing it. These checks identify the form
 
 The add-in chooses F3D for standalone designs and F3Z for linked assemblies. Keep Fusion online and leave the active tab alone during the request. Autodesk packages each F3Z in the cloud and may send a download-ready email for each assembly.
 
-Formats labeled **cloud** require Autodesk's online converters and the latest saved version. Availability depends on the Fusion license and the design. The add-in requests one conversion at a time. If a download times out after five minutes, local exports continue. The results report identifies the timed-out file and any remaining online exports, including F3Z, that were deferred. Check **Job Status** before retrying.
+Formats labeled **cloud** require Autodesk's online converters and the latest saved version. Availability depends on the Fusion license and the design. The add-in requests one conversion at a time. If a download times out after five minutes, local exports continue. The results report identifies the timed-out file and any remaining online exports, including F3Z, that were deferred. Check **Job Status** before [resuming](#resume-a-run).
 
 ### translator settings
 
@@ -45,6 +45,7 @@ Each run gets a distinct folder. The add-in preserves the project and folder hie
 <Output Directory>/
 └── <timestamp>/
     ├── backup_analysis_<timestamp>.json
+    ├── backup_progress_<timestamp>.jsonl
     ├── backup_results_<timestamp>.json
     └── <Project Name>/
         ├── <Folder Name>/
@@ -64,20 +65,41 @@ Each run gets a distinct folder. The add-in preserves the project and folder hie
 | report | what to check |
 |---|---|
 | `backup_analysis_<timestamp>.json` | Inventory of saved versions, selected formats (`fusion` covers both archive types, `step242` is AP242 and `step` is AP214), scan errors and whether scanning was cancelled |
+| `backup_progress_<timestamp>.jsonl` | Inventory checksum, design being opened, verified outputs and their checksums, file outcomes and close errors |
 | `backup_results_<timestamp>.json` | Actual formats, paths and sizes, version IDs, errors and skipped items. `total_f3z` counts verified assemblies and `total_requires_f3z` counts assemblies needing manual export |
 
 - **Complete** means every inventoried file exported in every requested format. Open a representative F3D in Fusion and check its geometry before relying on the backup.
 - To restore an F3Z, use **Upload** in a separate, empty Fusion cloud folder. Wait for processing, open the restored assembly and check the linked components. [Fusion creates cloud copies during import](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_ImportManager_createFusionArchiveImportOptions.htm).
 - **Incomplete** includes partial exports, unsupported files such as drawings, inaccessible folders and document close errors. Look for `error`, `errors`, `reason`, `close_error` and `requires_f3z` in the results.
 - **Cancelled** counts unprocessed files from the inventory gathered so far. If an exchange file finished before you cancelled an F3Z download, the design counts as partially exported. **No files found** means the selected scope was empty.
-- A missing results report means the run is unconfirmed. Check disk space and permissions and repeat the backup. Keep the previous verified backup until you have checked its replacement.
+- A missing results report means the run is unconfirmed. Check disk space and permissions, then [resume the run](#resume-a-run). Keep the previous verified backup until you have checked its replacement.
 
 The add-in exports the saved version identified during the scan. If a different version is open or there are unsaved edits, save or close the affected document and retry. The add-in leaves your open documents alone and only closes unmodified documents it opened itself.
+
+## resume a run
+
+1. Switch to the original hub. Check Fusion's **Job Status** for outstanding cloud requests before retrying. Wait for them to finish. A retry may send another export email.
+2. In **Run Backup**, choose **Resume interrupted backup**, then **Choose backup directory**. Pick the dated folder containing the analysis and progress log. Only use a folder you trust. Its inventory determines which designs Fusion will export.
+3. Review the file count and formats and click **Back up**. Leave the folder and the active tab alone while Fusion works. You can cancel and resume again.
+4. Check `backup_results_<timestamp>.json`. Reused exports have `reused: true`. Earlier reports stay in the same folder as `backup_previous_<timestamp>_<number>.json`.
+
+| condition | what happens |
+|---|---|
+| All files for a design match their recorded SHA-256 checksums | Resume skips opening the design. OBJ materials and textures count too. |
+| A format is missing | Resume requests only the missing format for the inventoried version. A cloud converter that requires the latest version may refuse it. |
+| A file changed, has no checkpoint or has conflicting archive types | The results flag a conflict and the existing output stays in place. Inspect it, move it aside if appropriate, then resume. Move the entire `_OBJ` folder for a mesh. |
+| Fusion stopped twice on the same design | Resume sets its missing formats aside until a pass reaches the end of the inventory, even if another design interrupts the run. Look for `deferred: true`, check the design in Fusion, then resume again. |
+| The original scan missed folders | Resume preserves scan errors. Start a fresh scan to include any omitted designs or later edits. |
+| The scan was cancelled, the inventory changed or no usable log exists | Start a fresh backup. Keep the interrupted run for comparison. |
+
+The add-in records the checksum of each verified export before putting it in its final location. If Fusion stops during that step, Resume checks the final copy or retries a missing one. Hidden folders beginning with `.fusion-export-` may contain unfinished files. Resume lists any it finds in `staging_folders` and leaves them alone. Use only the files listed as successful in the results.
+
+Fusion gets a short pause to process cleanup after each document the add-in closes. An assembly gets extra time. Background work can still outlast the pause.
 
 ## troubleshooting
 
 - If exports fail on a macOS drive, check that the destination supports hard links. Use an APFS volume for the backup, then copy the completed run to other storage.
 - If the add-in is missing, check the folder name and nesting, restart Fusion and inspect Text Commands for load errors.
 - If the command closes without starting a backup, reopen it. Fusion discards any pending request and lets you select the scope and destination again.
-- If opening a design fails, confirm access, check that its upload finished and retry just its folder.
+- If opening a design fails, confirm access, check that its upload finished and choose **Resume interrupted backup**.
 - If an export fails on a deeply nested path, try a shorter destination and check the per-format error in the results.

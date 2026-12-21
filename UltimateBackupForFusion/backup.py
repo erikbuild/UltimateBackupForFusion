@@ -15,7 +15,7 @@ else:
     from export_formats import CLOUD_FORMATS
 
 
-CLOUD_PAUSED = 'A cloud export timed out. Check Fusion Job Status before retrying the remaining online exports.'
+CLOUD_PAUSED = 'A cloud export timed out. Check Fusion Job Status before choosing Resume interrupted backup.'
 
 
 class PendingBackup:
@@ -56,7 +56,7 @@ def valid_selection(scope, project_id, folder_id):
         return bool(project_id)
     if scope == 'folder':
         return bool(folder_id)
-    return scope == 'all_projects'
+    return scope in ('all_projects', 'resume')
 
 
 def design_formats(formats, linked):
@@ -84,7 +84,7 @@ def format_failure(name, error):
     failure = {'success': False, 'error': str(error)}
     if name == 'f3z':
         failure['requires_f3z'] = True
-        failure['error'] += ' Resolve the issue and retry, or use File > Export in Fusion to save an F3Z archive.'
+        failure['error'] += ' Resolve the issue and resume, or use File > Export in Fusion to save an F3Z archive.'
     if isinstance(error, DownloadTimeout):
         failure['timed_out'] = True
     return failure
@@ -109,7 +109,8 @@ def export_status(formats):
     return 'success' if succeeded == len(formats) else 'partial_success'
 
 
-def report_results(timestamp, total, exports, cancelled=False, errors=()):
+def report_results(timestamp, total, exports, cancelled=False, errors=(), scan_errors=()):
+    errors = [*errors, *scan_errors]
     counts = Counter(item['status'] for item in exports)
     close_errors = sum('close_error' in item for item in exports)
     assemblies = [item.get('formats', {}).get('f3z', {}) for item in exports]
@@ -134,9 +135,22 @@ def report_results(timestamp, total, exports, cancelled=False, errors=()):
         'total_f3z': sum(bool(item.get('success')) for item in assemblies),
         'total_requires_f3z': sum(bool(item.get('requires_f3z')) for item in assemblies),
         'total_unprocessed': total - len(exports) + counts['cancelled'],
-        'errors': list(errors),
+        'total_scan_errors': len(scan_errors),
+        'errors': errors,
         'exports': exports
     }
+
+
+def error_summary(results):
+    """Show export failures and keep a missed folder visible even after a retry."""
+    errors = results['errors']
+    scan_count = results['total_scan_errors']
+    if not scan_count:
+        return '\n'.join(errors)
+    messages = errors[:-scan_count]
+    messages.append(f'Scan errors: {scan_count}. {errors[-scan_count]}')
+    messages.append('Start a fresh backup to include files missed during the scan.')
+    return '\n'.join(messages)
 
 
 def write_report(directory, phase, timestamp, report):

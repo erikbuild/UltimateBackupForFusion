@@ -35,6 +35,7 @@ UltimateBackupForFusion/
 ├── UltimateBackupForFusion.py       # Main entry point (run/stop)
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
 ├── backup.py                      # Selection and results
+├── recovery.py                    # Progress log and export checksums
 ├── backup_paths.py                # Portable filenames and export integrity
 ├── export_formats.py              # Format choices and output suffixes
 ├── export_checks.py               # Protocol, header and archive validation
@@ -91,13 +92,14 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
    - Generates JSON report of what will be exported before any export happens
    - Saved as `backup_analysis_<timestamp>.json`
 
-3. **Export Phase** (`perform_backup()`):
+3. **Export Phase** (`perform_backup()` or `resume_backup()`, then `export_inventory()`):
+   - Starts a progress log for a finished scan. Resume checks the hub and inventory and uses the same export loop. Reuse requires matching contents for the exact target and format.
    - Resolves the inventoried version and checks for open documents and unsaved edits
    - Maps the Fusion archive selection to F3D for standalone designs and F3Z for linked assemblies
    - Selects AP242 and AP214 explicitly and checks the exported schema before publishing either STEP file
    - Requests online exports one at a time and processes Fusion events while waiting. A download timeout defers further online jobs and allows local exports to continue
    - Verifies each export before moving it into the local project tree
-   - Closes only unchanged documents opened by the backup and restores the original tab when available
+   - Flushes a checkpoint for each verified export. Closes only unchanged documents opened by the backup, processes events during cleanup and restores the original tab when available
 
 4. **Post-Export Report** (`create_post_export_report()`):
    - Generates JSON report of export results (success/failure per file)

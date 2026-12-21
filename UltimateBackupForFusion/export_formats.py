@@ -1,5 +1,6 @@
 # ABOUTME: Defines the ordered choices in the Fusion backup dialog.
 # ABOUTME: Assigns distinct filename suffixes to the supported export formats.
+from pathlib import Path
 from typing import NamedTuple
 
 
@@ -50,3 +51,12 @@ def output_suffix(format_id):
     if format_id not in ('f3d', 'f3z') and (format_id == 'fusion' or format_id not in FORMATS):
         raise ValueError(f'Unknown export format: {format_id}')
     return {'step242': '.AP242.step', 'step': '.AP214.step', 'iges': '.igs'}.get(format_id, '.' + format_id)
+
+
+def output_path(base, name, package=False):
+    """Locate a published file from its inventory path and resolved export format."""
+    if name == 'obj':
+        return Path(base + '_OBJ') / 'mesh.obj'
+    if name == 'ipt' and package:
+        return Path(base + '.inventor.zip')
+    return Path(base + output_suffix(name))

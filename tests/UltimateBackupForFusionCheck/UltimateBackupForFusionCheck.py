@@ -13,6 +13,9 @@ from unittest import TestCase
 from zipfile import ZipFile
 
 
+STAMP = '20261221_123456'
+
+
 def addin_spec():
     """Locate the installable package without starting Fusion."""
     root = Path(__file__).resolve().parents[2] / 'UltimateBackupForFusion'
@@ -132,6 +135,22 @@ def check_format_dialog(inputs, additional=()):
     print('PASS - backup format selection')
 
 
+def check_resume_dialog(inputs):
+    """Inspect the live dialog after selecting Resume interrupted backup."""
+    check = TestCase()
+    scope = inputs.itemById('scope_dropdown')
+    check.assertEqual(scope.selectedItem.index, 3)
+    check.assertEqual(scope.selectedItem.name, 'Resume interrupted backup')
+    check.assertEqual(scope.parentCommand.okButtonText, 'Back up')
+    check.assertTrue(inputs.itemById('resume_hint').isVisible)
+    for name in ('format_group', 'more_formats', 'more_selected', 'project_dropdown', 'folder_text', 'folder_button'):
+        check.assertFalse(inputs.itemById(name).isVisible, name)
+    for name in ('output_group', 'output_text', 'output_button'):
+        check.assertTrue(inputs.itemById(name).isVisible, name)
+    check.assertTrue(inputs.itemById('output_button').isEnabled)
+    print('PASS - resume dialog')
+
+
 def check_blocked_start():
     """Reserve the command ID and check that a refused start leaves no empty group."""
     check_ribbon(running=False)
@@ -202,8 +221,19 @@ def check_exports(app, entry, result):
 
         base = Path(folder) / 'Test solid.1'
         formats = ['f3d', 'step242', 'step', '3mf', 'iges', 'obj', 'sat', 'smt', 'stl', 'usdz']
-        exports = entry.export_design(design, str(base), formats)
+        checkpoints = []
+
+        def checkpoint(name, path):
+            destination = entry.export_formats.output_path(str(base), name)
+            check.assertTrue(path.is_file())
+            check.assertTrue(path.parent.name.startswith('.fusion-export-'))
+            check.assertEqual(path.name, destination.name)
+            check.assertFalse((destination.parent if name == 'obj' else destination).exists())
+            checkpoints.append(name)
+
+        exports = entry.export_design(design, str(base), formats, verified=checkpoint)
         check.assertEqual({key: value for key, value in exports.items() if not value['success']}, {})
+        check.assertEqual(checkpoints, formats)
         result['sizes'] = check_files(base, formats, exports)
         mesh = Path(exports['obj']['path'])
         check.assertIn(b'mtllib mesh.mtl', mesh.read_bytes())
@@ -249,6 +279,127 @@ def select_sample(inventory, sample):
     folder['file_count'] = project['file_count'] = inventory['total_files'] = 1
 
 
+def check_resume(app, entry, inventory, settings, progress):
+    """Resume a sample run without a results report and protect edited exports."""
+    import adsk.core
+    import time
+
+    check = TestCase()
+    original = app.activeDocument
+    documents = list(app.documents)
+    opened = []
+    closed = []
+
+    class Opened(adsk.core.DocumentEventHandler):
+        def notify(self, args):
+            opened.append(time.monotonic())
+
+    class Closed(adsk.core.DocumentEventHandler):
+        def notify(self, args):
+            closed.append(time.monotonic())
+
+    def check_documents():
+        check.assertEqual(app.activeDocument, original)
+        check.assertTrue(original.isModified)
+        check.assertCountEqual(list(app.documents), documents)
+
+    with tempfile.TemporaryDirectory() as destination, ExitStack() as stack:
+        directory = Path(destination) / STAMP
+        directory.mkdir()
+        run_settings = {**settings, 'directory': str(directory), 'formats': ['fusion', 'step242', 'step']}
+        progress.show('Checking resume', 'Exporting Autodesk sample', 0, 100)
+        stack.callback(progress.hide)
+        entry.create_pre_export_report(inventory, run_settings)
+        report = entry.perform_backup(inventory, run_settings, progress)
+        check.assertEqual(report['status'], 'complete', report)
+        check_documents()
+        outcome, = report['exports']
+        sample_version = outcome['version_id']
+        paths = {key: Path(value['path']) for key, value in outcome['formats'].items()}
+        base = paths['f3d'].with_suffix('')
+
+        def snapshot(name):
+            path = paths[name]
+            return path.stat().st_mtime_ns, path.read_bytes()
+
+        def resume():
+            opened.clear()
+            closed.clear()
+            report = entry.resume_backup(str(directory), progress)
+            if closed:
+                check.assertGreaterEqual(time.monotonic() - closed[-1], 0.5)
+            check_documents()
+            outcome, = report['exports']
+            check.assertEqual(outcome['version_id'], sample_version)
+            return report, outcome['formats']
+
+        for event, handler in ((app.documentOpened, Opened()), (app.documentClosed, Closed())):
+            check.assertTrue(event.add(handler))
+            stack.callback(event.remove, handler)
+        retained = {name: snapshot(name) for name in ('f3d', 'step242')}
+        paths['step'].unlink()
+        report, formats = resume()
+        check.assertEqual(report['status'], 'complete', report)
+        if not any(doc.isSaved and doc.dataFile.id == outcome['id'] for doc in documents):
+            check.assertTrue(opened, 'Fusion did not report opening the closed sample')
+            check.assertTrue(closed, 'Fusion did not report closing the owned sample')
+        progress_path = directory / f'backup_progress_{STAMP}.jsonl'
+        rows = [json.loads(line) for line in progress_path.read_bytes().splitlines()]
+        check.assertEqual([row['event'] for row in rows], [
+            'inventory', 'opening', 'verified', 'verified', 'verified', 'finished',
+            'opening', 'verified', 'finished'
+        ])
+        check.assertEqual({row['version_id'] for row in rows[1:]}, {sample_version})
+        check.assertCountEqual([row['format'] for row in rows[2:5]], ['f3d', 'step242', 'step'])
+        check.assertEqual(rows[6]['formats'], ['step'])
+        check.assertEqual(rows[7]['format'], 'step')
+        check_files(base, ['f3d', 'step242', 'step'], formats)
+        for name, expected in retained.items():
+            check.assertEqual(snapshot(name), expected, name)
+
+        restored = snapshot('step')
+        report, formats = resume()
+        check.assertEqual(report['status'], 'complete', report)
+        check.assertEqual(report['conflicts'], 0)
+        check.assertEqual(opened, [])
+        check.assertEqual(snapshot('step'), restored)
+        check_files(base, ['f3d', 'step242', 'step'], formats)
+
+        paths['step'].unlink()
+        run = entry.recovery.RunProgress.resume(directory, settings['hub_id'])
+        for _ in range(2):
+            run.record(1, run.targets[0], 'opening', formats=['step'])
+        report, formats = resume()
+        check.assertEqual(report['deferred_designs'], 1)
+        check.assertTrue(formats['step']['deferred'])
+        check.assertEqual(opened, [])
+        check.assertTrue(json.loads(progress_path.read_bytes().splitlines()[-1])['deferred'])
+        check.assertFalse(paths['step'].exists())
+        report, formats = resume()
+        check.assertEqual(report['status'], 'complete', report)
+        check.assertEqual(report['deferred_designs'], 0)
+        check_files(base, ['f3d', 'step242', 'step'], formats)
+        restored = snapshot('step')
+
+        # Change one digit in the STEP data while keeping the header and byte count intact.
+        data = restored[1]
+        index = data.index(b'#', data.index(b'DATA;')) + 1
+        digit = b'2' if data[index:index + 1] == b'1' else b'1'
+        paths['step'].write_bytes(data[:index] + digit + data[index + 1:])
+        edited = snapshot('step')
+        for _ in range(2):
+            report, formats = resume()
+            check.assertEqual(report['status'], 'incomplete', report)
+            check.assertEqual(report['conflicts'], 1)
+            check.assertEqual(opened, [])
+            check.assertFalse(formats['step']['success'], formats)
+            check.assertIn('changed', formats['step']['error'])
+            check.assertEqual(snapshot('step'), edited)
+            for name, expected in retained.items():
+                check.assertTrue(formats[name]['success'], formats)
+                check.assertEqual(snapshot(name), expected, name)
+
+
 def check_cloud_design(app, entry, result):
     """Exercise the read-only 02-2D Strategies sample with and without an open tab."""
     check = TestCase()
@@ -257,7 +408,7 @@ def check_cloud_design(app, entry, result):
     check.assertEqual(entry.folder_path(sample.parentFolder)[-2:], ['API-Samples', 'Models'])
     settings = {
         'scope': 'folder', 'selected_folder': sample.parentFolder.id,
-        'hub_id': app.data.activeHub.id, 'timestamp': 'check'
+        'hub_id': app.data.activeHub.id, 'timestamp': STAMP
     }
     progress = app.userInterface.createProgressDialog()
     progress.show('Checking backup selection', 'Reading Autodesk samples', 0, 100)
@@ -294,6 +445,7 @@ def check_cloud_design(app, entry, result):
     original = app.activeDocument
     initial = list(app.documents)
     existing = next((doc for doc in initial if doc.isSaved and doc.dataFile.id == sample.id), None)
+    check_resume(app, entry, inventory, settings, progress)
 
     def export(directory):
         directory.mkdir()
@@ -320,7 +472,7 @@ def check_cloud_design(app, entry, result):
         check.assertEqual(outcome['file'], sample.name)
         check.assertEqual(outcome['project'], sample.parentProject.name)
         check.assertEqual(outcome['folder'], '/'.join(project['ancestors']))
-        base = directory.joinpath(sample.parentProject.name, *project['ancestors'], f'{sample.name}_check')
+        base = directory.joinpath(sample.parentProject.name, *project['ancestors'], f'{sample.name}_{STAMP}')
         result['sizes'][directory.name] = check_files(base, ['f3d', 'step242', 'step'], outcome['formats'])
 
     with tempfile.TemporaryDirectory() as destination, ExitStack() as documents:
@@ -363,12 +515,12 @@ def check_all_formats(sample):
     original = app.activeDocument
     with backup_command() as entry, tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
         settings = {
-            'scope': 'folder', 'selected_folder': sample.parentFolder.id, 'timestamp': 'check',
+            'scope': 'folder', 'selected_folder': sample.parentFolder.id, 'timestamp': STAMP,
             'hub_id': app.data.activeHub.id, 'directory': directory, 'formats': list(entry.FORMATS)
         }
         progress.show('Checking all formats', 'Reading the selected folder', 0, 100)
         stack.callback(progress.hide)
-        inventory = entry.analyze_backup_scope(list(entry.selected_roots(settings)), 'check', progress)
+        inventory = entry.analyze_backup_scope(list(entry.selected_roots(settings)), STAMP, progress)
         check.assertEqual(inventory['errors'], [])
         select_sample(inventory, sample)
         analysis = entry.create_pre_export_report(inventory, settings)
@@ -441,7 +593,7 @@ def check_linked_design(sample, require_nested=False):
         original = stack.enter_context(unsaved_sketch(app))
         settings = {
             'scope': 'folder', 'selected_folder': sample.parentFolder.id,
-            'hub_id': app.data.activeHub.id, 'timestamp': 'check',
+            'hub_id': app.data.activeHub.id, 'timestamp': STAMP,
             'directory': directory, 'formats': ['fusion', 'step']
         }
         progress.show('Checking assembly backup', 'Reading selected folder', 0, 100)
@@ -454,6 +606,7 @@ def check_linked_design(sample, require_nested=False):
         if require_nested:
             check.assertTrue(any(parent != sample.versionId for parent, child in expected))
         check.assertEqual(app.activeDocument, original)
+        entry.create_pre_export_report(inventory, settings)
         report = entry.perform_backup(inventory, settings, progress)
         check.assertEqual(app.activeDocument, original)
         check.assertEqual(report['status'], 'complete', report)
@@ -488,7 +641,7 @@ def check_linked_design(sample, require_nested=False):
 
         Path(outcome['formats']['step']['path']).unlink()
         archive.write_bytes(b'occupied')
-        report = entry.perform_backup(inventory, settings, progress)
+        report = entry.resume_backup(directory, progress)
         check.assertEqual(app.activeDocument, original)
         check.assertEqual(archive.read_bytes(), b'occupied')
         check.assertEqual(report['status'], 'incomplete', report)
@@ -499,7 +652,7 @@ def check_linked_design(sample, require_nested=False):
         failure = outcome['formats']['f3z']
         check.assertFalse(failure['success'])
         check.assertTrue(failure['requires_f3z'])
-        check.assertIn('already exists', failure['error'])
+        check.assertIn('changed', failure['error'])
         check.assertIn('File > Export', failure['error'])
         check_files(base, ['step'], {'step': outcome['formats']['step']})
 

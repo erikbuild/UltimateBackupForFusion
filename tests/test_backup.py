@@ -66,6 +66,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_scope_needs_its_own_selection(self):
         self.assertTrue(valid_selection('all_projects', None, None))
+        self.assertTrue(valid_selection('resume', None, None))
         self.assertTrue(valid_selection('single_project', 'project-id', None))
         self.assertTrue(valid_selection('folder', None, 'folder-id'))
         self.assertFalse(valid_selection('single_project', None, 'folder-id'))
@@ -172,6 +173,25 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(path.read_text(), 'original')
             self.assertEqual(sibling.read_text(), 'another write')
             self.assertCountEqual(Path(output).iterdir(), [path, sibling])
+
+    def test_export_errors_take_priority_over_scan_errors_in_the_dialog(self):
+        scan = ['Folder unavailable', 'Another folder unavailable']
+        for errors in ([backup.CLOUD_PAUSED], [backup.CLOUD_PAUSED, 'Export interrupted: disk full'], []):
+            with self.subTest(errors=errors):
+                results = report_results('stamp', 1, [], errors=errors, scan_errors=scan)
+                self.assertEqual(results['errors'], errors + scan)
+                self.assertEqual(results['status'], 'incomplete')
+                message = backup.error_summary(results)
+                for error in errors:
+                    self.assertLess(message.index(error), message.index(scan[0]))
+                self.assertIn(scan[0], message)
+                self.assertIn('Start a fresh backup', message)
+                self.assertNotIn(scan[1], message)
+
+    def test_export_error_alone_does_not_require_a_fresh_scan(self):
+        results = report_results('stamp', 1, [], errors=[backup.CLOUD_PAUSED])
+        self.assertEqual(backup.error_summary(results), backup.CLOUD_PAUSED)
+        self.assertEqual(backup.error_summary(report_results('stamp', 0, [])), '')
 
     def test_scan_or_close_errors_make_a_run_incomplete(self):
         self.assertEqual(report_results('stamp', 0, [], errors=['no access'])['status'], 'incomplete')

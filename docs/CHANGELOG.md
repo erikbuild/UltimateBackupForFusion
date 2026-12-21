@@ -3,6 +3,7 @@
 ## 2026-12-21
 
 ### added
+- backup: choose **Resume interrupted backup** in Run Backup to check existing files and retry missing formats from the original inventory. Each verified export gets a progress checkpoint. If Fusion stops twice on one design, Resume sets it aside until a pass reaches the end of the inventory.
 - The backup dialog offers all 15 Fusion design export choices. Fusion archive and STEP AP242 start checked. STEP AP214 has its own checkbox and filename. Expand **More formats** for the other 12 choices.
 - backup: the Fusion archive option automatically downloads and verifies F3Z packages for linked assemblies and flags any that still need manual export.
 
@@ -14,6 +15,7 @@
 - The add-in is named **Ultimate Backup for Fusion**. Use `UltimateBackupForFusion` for the [installation folder](../README.md#installation), Python entry point and manifest.
 
 ### fixed
+- backup: the completion dialog shows export failures and any missed folders together. Resume rejects malformed scan errors and identifies the entire OBJ folder to move aside for a mesh conflict.
 - backup: assemblies with `zip` references named `.zip.f3d` can now finish automatically. The add-in checks their saved links, Fusion metadata and archive integrity.
 - ribbon: stopping the add-in closes an open Run Backup dialog so you can start it again without restarting Fusion.
 - backup: select a Fusion folder directly, preserve open documents and saved versions, and identify incomplete exports, cancelled runs and linked assemblies that need F3Z.

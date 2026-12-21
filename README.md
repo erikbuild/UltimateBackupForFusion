@@ -54,6 +54,12 @@ Save your edits, wait for uploads to finish and confirm the active hub. In **Des
 3. Click **Choose backup directory** and pick a writable folder with enough free space. On macOS, use a volume that supports hard links, such as APFS.
 4. Click **Back up** and leave Fusion's active tab alone while it exports. Open the backup folder from the completion dialog to check the results.
 
+### resume an interrupted backup
+
+Open **Run Backup**, select **Resume interrupted backup** and choose the dated folder inside your backup directory. Check the saved format choices and click **Back up**. The add-in checks existing files against its progress log, retries missing formats at the original saved versions and leaves changed files untouched.
+
+Use a run you created on the active hub. If Fusion stopped during a cloud export, check **Job Status** before resuming. A cancelled scan or a run without a progress log needs a fresh backup. [See how checkpoints and conflicts work](docs/backup-guide.md#resume-a-run).
+
 ## export formats
 
 | choice | what you get | default |

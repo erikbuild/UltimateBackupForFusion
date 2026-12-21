@@ -9,7 +9,7 @@ import platform
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from ... import assembly_archive, backup, backup_paths, cloud_export, config, events, export_checks, export_formats
+from ... import assembly_archive, backup, backup_paths, cloud_export, config, events, export_checks, export_formats, recovery
 
 app = adsk.core.Application.get()
 ui = app.userInterface
@@ -19,7 +19,9 @@ CMD_ID = f'{config.COMPANY_NAME}_{config.ADDIN_NAME}_backupCmd'
 ADDIN_TITLE = 'Ultimate Backup for Fusion'
 CMD_NAME = 'Run Backup'
 BACKUP_EVENT = f'{CMD_ID}_export'
-SCOPES = ('all_projects', 'single_project', 'folder')
+SCOPES = ('all_projects', 'single_project', 'folder', 'resume')
+RESUME_HINT = ('Choose your own dated backup folder. Resume uses the saved versions and formats. '
+               'Check Job Status first if a cloud export was interrupted.')
 FORMATS = export_formats.FORMATS
 CMD_Description = 'Back up saved Fusion projects or folders to your computer.'
 
@@ -112,12 +114,16 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
         'Back up',
         adsk.core.DropDownStyles.LabeledIconDropDownStyle
     )
-    for index, label in enumerate(('All Projects in Active Hub', 'Single Project', 'Specific Folder')):
+    for index, label in enumerate(('All Projects in Active Hub', 'Single Project', 'Specific Folder',
+                                   'Resume interrupted backup')):
         if not scope_dropdown.listItems.add(label, index == 0):
             args.command.isOKButtonVisible = False
             ui.messageBox('Fusion could not load the backup scopes. Close the dialog and retry.', ADDIN_TITLE)
             return
-    scope_dropdown.tooltip = 'Choose the projects or folder to back up.'
+    scope_dropdown.tooltip = 'Choose what to back up or resume a run from its dated folder.'
+    resume_hint = scope_group_inputs.addTextBoxCommandInput('resume_hint', '', RESUME_HINT, 3, True)
+    resume_hint.isFullWidth = True
+    resume_hint.isVisible = False
 
     # Project selection (initially hidden, shown when Single Project is selected)
     project_dropdown = scope_group_inputs.addDropDownCommandInput(
@@ -231,7 +237,21 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
 
     # Handle scope dropdown changes
     if changed_input.id == 'scope_dropdown':
+        command = changed_input.parentCommand
+        inputs = command.commandInputs
         scope = dropdown_id(changed_input, SCOPES)
+        resuming = scope == 'resume'
+        if resuming != inputs.itemById('resume_hint').isVisible:
+            output_directory = ''
+            inputs.itemById('resume_hint').text = RESUME_HINT
+            inputs.itemById('resume_hint').numRows = 3
+            inputs.itemById('output_text').text = 'Choose the dated run folder' if resuming else 'No directory selected'
+        inputs.itemById('resume_hint').isVisible = resuming
+        inputs.itemById('format_group').isVisible = not resuming
+        inputs.itemById('more_formats').isVisible = not resuming
+        inputs.itemById('more_selected').isVisible = not resuming and any(
+            option.value for option in inputs.itemById('more_formats').children
+        )
         project_dropdown = inputs.itemById('project_dropdown')
         project_dropdown.isVisible = scope == 'single_project'
         if project_dropdown.isVisible:
@@ -254,9 +274,20 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
         changed_input.value = False
         if changed_input.id == 'output_button':
             # Handle output directory browse button
+            inputs = changed_input.parentCommand.commandInputs
+            resuming = dropdown_id(inputs.itemById('scope_dropdown'), SCOPES) == 'resume'
             dialog = ui.createFolderDialog()
-            dialog.title = 'Select Backup Output Directory'
+            dialog.title = 'Choose the dated backup folder to resume' if resuming else 'Select Backup Output Directory'
             if dialog.showDialog() == adsk.core.DialogResults.DialogOK:
+                if resuming:
+                    try:
+                        run = recovery.RunProgress.resume(dialog.folder, app.data.activeHub.id)
+                    except Exception as error:
+                        ui.messageBox(f'Cannot resume this folder. {error}', ADDIN_TITLE)
+                        return
+                    hint = inputs.itemById('resume_hint')
+                    hint.text = run.summary()
+                    hint.numRows = min(12, 1 + len(hint.text) // 48)
                 output_directory = dialog.folder
                 inputs.itemById('output_text').text = output_directory
         else:
@@ -280,12 +311,12 @@ def command_settings(inputs):
     if scope == 'single_project':
         project_id = dropdown_id(inputs.itemById('project_dropdown'), project_ids)
     folder_id = selected_folder_id if scope == 'folder' else None
-    formats = [name for name in FORMATS if inputs.itemById(f'format_{name}').value]
+    formats = [] if scope == 'resume' else [name for name in FORMATS if inputs.itemById(f'format_{name}').value]
     # Check that output directory is specified
     if not output_directory or not backup.valid_selection(scope, project_id, folder_id):
         return None
     # Check that at least one format is selected
-    if not formats:
+    if scope != 'resume' and not formats:
         return None
     return {
         'scope': scope, 'selected_project': project_id, 'selected_folder': folder_id,
@@ -345,15 +376,20 @@ def execute_backup(backup_settings):
         # Phase 1: Analyze and create pre-export report
         progressDialog.show(ADDIN_TITLE, 'Analyzing files...', 0, 100, 0)
 
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        output_folder = backup_paths.create_run(backup_settings['output_dir'], timestamp)
-        backup_settings.update(timestamp=timestamp, directory=output_folder)
-        analysis_data = analyze_backup_scope(selected_roots(backup_settings), timestamp, progressDialog)
-        create_pre_export_report(analysis_data, backup_settings)
+        if backup_settings['scope'] == 'resume':
+            output_folder = backup_settings['output_dir']
+            results = resume_backup(output_folder, progressDialog)
+            backup_settings.update(timestamp=results['timestamp'], directory=output_folder)
+        else:
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            output_folder = backup_paths.create_run(backup_settings['output_dir'], timestamp)
+            backup_settings.update(timestamp=timestamp, directory=output_folder)
+            analysis_data = analyze_backup_scope(selected_roots(backup_settings), timestamp, progressDialog)
+            create_pre_export_report(analysis_data, backup_settings)
 
-        # Phase 2: Perform backup
-        progressDialog.message = f'Starting backup of {analysis_data["total_files"]} files...'
-        results = perform_backup(analysis_data, backup_settings, progressDialog)
+            # Phase 2: Perform backup
+            progressDialog.message = f'Starting backup of {analysis_data["total_files"]} files...'
+            results = perform_backup(analysis_data, backup_settings, progressDialog)
 
         # Phase 3: Create post-export report
         progressDialog.message = 'Creating final report...'
@@ -380,11 +416,22 @@ def execute_backup(backup_settings):
             msg += f'Verified F3Z archives: {results["total_f3z"]}\n'
         if results['total_requires_f3z']:
             msg += (f'\nF3Z archives still needed: {results["total_requires_f3z"]}\n'
-                    'Check the results report, then retry or use File > Export in Fusion.\n')
+                    'Check the results report, then resume or use File > Export in Fusion.\n')
         if results['errors']:
-            msg += f'\n{results["errors"][0]}\n'
+            msg += f'\n{backup.error_summary(results)}\n'
         if results['total_close_errors']:
             msg += '\nFusion left documents open. See the results report.\n'
+        if results.get('conflicts'):
+            msg += f'\nExisting outputs left untouched: {results["conflicts"]}. Check the results report.\n'
+        if results.get('deferred_designs'):
+            msg += f'\nDesigns deferred after repeated interruptions: {results["deferred_designs"]}.\n'
+        if results.get('staging_folders'):
+            msg += f'\nTemporary folders left in place: {len(results["staging_folders"])}. See the report.\n'
+        if results.get('scan_cancelled') and not results['total_scan_errors']:
+            msg += '\nStart a fresh backup to finish scanning.\n'
+        elif not results.get('scan_cancelled') and (
+                results['total_unprocessed'] or results['total_failed'] or results['total_partial']):
+            msg += '\nChoose Resume interrupted backup and select this dated folder to continue.\n'
         msg += f'\nReports saved to:\n{output_folder}\n\nOpen the backup folder?'
 
         # Ask if user wants to open the output folder
@@ -556,30 +603,56 @@ def create_pre_export_report(analysis_data, settings):
     return report_path
 
 
+def resume_backup(directory, progress):
+    """Continue an existing inventory without scanning or substituting newer versions."""
+    run = recovery.RunProgress.resume(directory, app.data.activeHub.id)
+    run.preserve_results()
+    return export_inventory(run, progress)
+
+
 def perform_backup(analysis_data, settings, progressDialog):
     """Perform the actual backup export."""
+    if analysis_data['cancelled']:
+        results = backup.report_results(settings['timestamp'], analysis_data['total_files'], [],
+                                        cancelled=True, scan_errors=analysis_data['errors'])
+        results['scan_cancelled'] = True
+        return results
+    run = recovery.RunProgress.start(settings['directory'], settings['timestamp'])
+    return export_inventory(run, progressDialog)
+
+
+def export_inventory(run, progressDialog):
+    """Export the recorded selection, merging verified files with each attempt."""
     exports = []
     cloud_paused = False
-    errors = list(analysis_data['errors'])
-    total = analysis_data['total_files']
-    if analysis_data['cancelled']:
-        return backup.report_results(settings['timestamp'], total, exports, cancelled=True, errors=errors)
+    errors = []
+    total = len(run.targets)
+    conflicts = 0
     original = app.activeDocument
     try:
-        targets = backup_paths.export_targets(
-            analysis_data['projects'], settings['directory'], settings['timestamp']
-        )
         # Export files from all folders
-        for current, target in enumerate(targets, 1):
+        for current, target in enumerate(run.targets, 1):
             # Check if user cancelled
-            adsk.doEvents()
-            if progressDialog.wasCancelled:
+            if check_cancelled(progressDialog):
                 break
+            if app.data.activeHub.id != run.analysis['hub_id']:
+                raise ValueError('The active hub changed. Switch back to the original hub and resume.')
 
             # Update progress dialog
             progressDialog.message = f'Processing: {target["name"]} ({current}/{total})'
-            outcome = export_file(target, settings['formats'], progressDialog, cloud_paused)
+            remaining, prior = [], {}
+            if target['extension'] == 'f3d':
+                remaining, prior = run.remaining(current, target)
+                conflicts += sum(not item['success'] and not item.get('deferred') for item in prior.values())
+                if remaining:
+                    run.record(current, target, 'opening', formats=remaining)
+
+            def verified(name, path):
+                run.verified(current, target, name, path)
+
+            outcome = export_file(target, remaining, progressDialog, cloud_paused, prior, verified)
             exports.append(outcome)
+            run.finish(current, target, outcome)
             if any(item.get('timed_out') for item in outcome['formats'].values()):
                 cloud_paused = True
                 errors.append(backup.CLOUD_PAUSED)
@@ -597,13 +670,17 @@ def perform_backup(analysis_data, settings, progressDialog):
             except Exception as error:
                 errors.append(f'Could not reactivate the original document: {error}')
 
-    return backup.report_results(
-        settings['timestamp'], total, exports,
-        progressDialog.wasCancelled, errors
+    results = backup.report_results(
+        run.analysis['timestamp'], total, exports,
+        progressDialog.wasCancelled, errors, scan_errors=run.analysis['errors']
     )
+    results['conflicts'] = conflicts
+    results['deferred_designs'] = run.deferred_designs
+    results['staging_folders'] = run.staging_folders
+    return results
 
 
-def export_file(target, formats, progressDialog, cloud_paused=False):
+def export_file(target, formats, progressDialog, cloud_paused=False, prior=None, verified=None):
     """Export the inventoried version and preserve every user-owned document."""
     export_info = {
         'project': target['project'],
@@ -612,7 +689,7 @@ def export_file(target, formats, progressDialog, cloud_paused=False):
         'id': target['id'],
         'version_id': target['version_id'],
         'version_number': target['version_number'],
-        'formats': {}
+        'formats': dict(prior or {})
     }
     # Handle drawings - skip them
     if target['extension'] != 'f3d':
@@ -626,6 +703,10 @@ def export_file(target, formats, progressDialog, cloud_paused=False):
     linked = False
     remaining = formats
     outcomes = export_info['formats']
+    export_info['file_type'] = 'design'
+    if not formats:
+        export_info['status'] = backup.export_status(outcomes)
+        return export_info
     try:
         # Find the data file
         data_file = app.data.findFileById(target['version_id'])
@@ -672,14 +753,15 @@ def export_file(target, formats, progressDialog, cloud_paused=False):
         design = adsk.fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
         if not design:
             raise ValueError('Document does not contain a design product')
-        export_info['file_type'] = 'design'
-
         # Export in each requested format
-        outcomes.update(export_design(design, target['base_path'], remaining, target['version_id'], progressDialog))
+        outcomes.update(export_design(design, target['base_path'], remaining, target['version_id'],
+                                      progressDialog, verified))
         export_info['status'] = backup.export_status(outcomes)
+    except recovery.CheckpointError:
+        raise
     except Exception as error:
         outcomes.update(backup.unfinished_exports(remaining, outcomes, error))
-        export_info['status'] = 'failed'
+        export_info['status'] = backup.export_status(outcomes)
         export_info['error'] = str(error)
         events.log(f'Export failed for {target["name"]}: {error}')
     finally:
@@ -791,7 +873,7 @@ def export_local(design, format_id, path, version_id):
     return manager.execute(options)
 
 
-def export_cloud(doc, version_id, format_id, temporary, cancelled):
+def export_cloud(doc, version_id, format_id, staging, base_path, cancelled):
     """Request the saved design by lineage and reject a change of version during translation."""
     if not version_id:
         raise ValueError('Cloud conversion requires a saved design.')
@@ -807,16 +889,10 @@ def export_cloud(doc, version_id, format_id, temporary, cancelled):
         source = cloud_export.wait_for_download(format_id, directory, cancelled)
         if data_file.latestVersion.versionId != version_id:
             raise ValueError('The saved version changed during cloud export. Scan the project again.')
-        if source.suffix.lower() == '.zip':
-            temporary = temporary.with_suffix('.zip')
-        info = source.stat()
-        shutil.copyfile(source, temporary)
-        if source.stat().st_mtime_ns != info.st_mtime_ns or temporary.stat().st_size != info.st_size:
-            raise OSError('The download changed while Fusion was exporting it.')
-        return temporary
+        return cloud_export.stage_download(source, staging, base_path, format_id)
 
 
-def export_design(design, base_path, formats, version_id=None, progress=None):
+def export_design(design, base_path, formats, version_id=None, progress=None, verified=None):
     """Publish each requested file only after Fusion completes the export."""
     def cancelled():
         if progress is None:
@@ -828,8 +904,7 @@ def export_design(design, base_path, formats, version_id=None, progress=None):
     for name in formats:
         path = None
         try:
-            suffix = export_formats.output_suffix(name)
-            path = Path(base_path + suffix) if name != 'obj' else Path(base_path + '_OBJ') / 'mesh.obj'
+            path = export_formats.output_path(base_path, name)
             if cancelled():
                 raise InterruptedError('Backup cancelled before export.')
             check_document(doc, version_id)
@@ -839,15 +914,13 @@ def export_design(design, base_path, formats, version_id=None, progress=None):
             destination = path.parent if name == 'obj' else path
             if os.path.lexists(destination):
                 raise FileExistsError(f'Output already exists: {destination}')
-            with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+            with backup_paths.stage_export(destination) as staging:
                 temporary = Path(staging) / path.name
                 if name == 'f3z':
                     size = export_assembly(doc, version_id, temporary, progress)
                 else:
                     if name in export_formats.CLOUD_FORMATS:
-                        temporary = export_cloud(doc, version_id, name, temporary, cancelled)
-                        if temporary.suffix == '.zip':
-                            path = Path(base_path + '.inventor.zip')
+                        temporary, path = export_cloud(doc, version_id, name, staging, base_path, cancelled)
                         succeeded = True
                     else:
                         succeeded = export_local(design, name, temporary, version_id)
@@ -858,10 +931,12 @@ def export_design(design, base_path, formats, version_id=None, progress=None):
                     raise InterruptedError('Backup cancelled before publication.')
                 check_document(doc, version_id)
                 if name == 'obj':
-                    backup_paths.publish_obj(Path(staging), path.parent)
+                    backup_paths.publish_obj(Path(staging), path.parent, verified)
                 else:
-                    backup_paths.publish_export(temporary, path)
+                    backup_paths.publish_export(temporary, path, name=name, verified=verified)
             outcomes[name] = {'success': True, 'path': str(path), 'bytes': size}
+        except recovery.CheckpointError:
+            raise
         except InterruptedError as error:
             outcomes[name] = backup.format_failure(name, error)
             outcomes.update(backup.unfinished_exports(formats, outcomes, InterruptedError('Cancelled before export.')))

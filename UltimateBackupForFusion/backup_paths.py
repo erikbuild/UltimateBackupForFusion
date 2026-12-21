@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 import time
 import unicodedata
 from zipfile import BadZipFile, ZipFile
@@ -14,6 +15,7 @@ import zlib
 
 # Leave room for the export timestamp, extension and collision suffix.
 NAME_BYTES = 160
+STAGING_PREFIX = '.fusion-export-'
 WINDOWS_DEVICE = re.compile(r'CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]', re.IGNORECASE)
 
 
@@ -117,8 +119,15 @@ def wait_for_archive(directory, cancelled, timeout=300):
         time.sleep(0.1)
 
 
-def publish_export(temporary, destination):
+def stage_export(destination):
+    """Keep unfinished exports identifiable on the destination volume."""
+    return tempfile.TemporaryDirectory(dir=destination.parent, prefix=STAGING_PREFIX)
+
+
+def publish_export(temporary, destination, *, name=None, verified=None):
     """Publish a verified file from same-volume staging without replacing another file."""
+    if verified:
+        verified(name, temporary)
     if os.name == 'nt':
         os.rename(temporary, destination)
     else:
@@ -126,7 +135,7 @@ def publish_export(temporary, destination):
         os.link(temporary, destination)
 
 
-def publish_obj(staging, destination):
+def publish_obj(staging, destination, verified=None):
     """Keep each mesh and its material files together, publishing the mesh last."""
     files = {path.name: path for path in staging.iterdir()}
     mesh = files['mesh.obj']
@@ -146,6 +155,8 @@ def publish_obj(staging, destination):
                 if material not in files or not material.lower().endswith('.mtl'):
                     raise OSError('OBJ material file is missing or outside the export directory.')
 
+    if verified:
+        verified('obj', mesh)
     destination.mkdir()
     for path in files.values():
         if path != mesh:

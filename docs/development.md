@@ -29,19 +29,41 @@ Stop the add-in in **Scripts and Add-Ins** and run `checks['check_blocked_start'
 
 To test shutdown with the dialog open, click **Run Backup** and leave the dialog open. Stop the add-in from the Python console using its `Script` object's `stop()` method, then run `checks['check_ribbon'](False)`. Restart the add-in and confirm you can open and cancel the dialog.
 
+### resume dialog
+
+With the add-in running and the dialog closed, run these lines in the Python console to capture the next command's inputs.
+
+```python
+definition = adsk.core.Application.get().userInterface.commandDefinitions.itemById('erikbuild_UltimateBackupForFusion_backupCmd')
+dialogs = []
+capture = type('Capture', (adsk.core.CommandCreatedEventHandler,), {'notify': lambda self, args: dialogs.append(args.command.commandInputs)})()
+definition.commandCreated.add(capture)
+```
+
+Open **Run Backup**, select STL under **More formats** and collapse the group. Choose **Resume interrupted backup** and run these lines while the dialog stays open.
+
+```python
+definition.commandCreated.remove(capture)
+checks['check_resume_dialog'](dialogs.pop())
+```
+
+Expect **PASS**. Open and cancel the directory picker, then switch back to **All Projects in Active Hub**. Confirm STL is still selected and cancel the command.
+
 ## online checks
 
 These checks contact Autodesk and may trigger export emails. Use designs you have permission to export.
 
 To test all 15 choices together, open a saved, standalone, single-part design without unsaved edits. Run `checks['check_all_formats'](adsk.core.Application.get().activeDocument.dataFile)`. This requests five real Autodesk conversions, checks both JSON reports and removes the temporary exports when finished.
 
-The optional online test below scans an Autodesk sample folder, tests export with the sample closed and open, and checks that a separate unsaved sketch survives. It also checks that a paused cloud conversion allows the F3D to finish.
+Close **02-2D Strategies** before this optional online test to exercise opening the Autodesk sample. The test scans the sample folder, exports with the sample closed and open, and checks that a separate unsaved sketch survives. It also checks that a paused cloud conversion allows the F3D to finish.
 
 ```python
 import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['run']('cloud')
 ```
 
-To test linked backups, open a saved assembly without unsaved edits and run this in the Python console. The test requests a real cloud export, verifies its links and checks that a blocked F3Z path preserves an existing file and allows STEP to succeed. It leaves the assembly open.
+The sample check removes one STEP file from a temporary run before writing a results report. Resume must restore it, preserve the F3D and other STEP file, and open no documents on a second pass. After two interrupted openings, Resume must defer the missing STEP for one pass, then restore it on the next attempt. Two more attempts must report a same-size edit as a conflict and leave the edited file untouched.
+
+To test linked backups, open a saved assembly without unsaved edits and run this in the Python console. The test requests a real cloud export, verifies its links and checks that resume preserves a changed F3Z while restoring a missing STEP file. It leaves the assembly open.
 
 ```python
 import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
@@ -56,6 +78,7 @@ Paths in this table are relative to the [install folder](../UltimateBackupForFus
 | `UltimateBackupForFusion.py` | start and stop the add-in |
 | `commands/backupCommand/entry.py` | Fusion dialog, cloud inventory and document lifecycle |
 | `backup.py` | scope validation, outcome totals and JSON reports |
+| `recovery.py` | progress checkpoints, inventory validation and file checks before resuming |
 | `backup_paths.py` | local file naming and export checks |
 | `export_formats.py` | ordered choices, defaults, cloud labels and filename suffixes |
 | `export_checks.py` | STEP protocols, file signatures and package integrity |
