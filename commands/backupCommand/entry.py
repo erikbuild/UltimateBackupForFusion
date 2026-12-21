@@ -16,19 +16,22 @@ ui = app.userInterface
 
 # Command identity information
 CMD_ID = f'{config.COMPANY_NAME}_{config.ADDIN_NAME}_backupCmd'
-CMD_NAME = 'Ultimate Backup for Fusion'
+ADDIN_TITLE = 'Ultimate Backup for Fusion'
+CMD_NAME = 'Run Backup'
 BACKUP_EVENT = f'{CMD_ID}_export'
 SCOPES = ('all_projects', 'single_project', 'folder')
 FORMATS = ('fusion', 'step', 'stl')
-CMD_Description = 'Comprehensive backup solution for Fusion 360 projects'
+CMD_Description = 'Back up saved Fusion projects or folders to your computer.'
 
 # Command will be promoted to the panel
 IS_PROMOTED = True
 
 # Define the location where the command button will be created
 WORKSPACE_ID = 'FusionSolidEnvironment'
-PANEL_ID = 'SolidScriptsAddinsPanel'
-COMMAND_BESIDE_ID = 'ScriptsManagerCommand'
+TAB_ID = 'ToolsTab'
+PANEL_ID = f'{CMD_ID}_panel'
+PANEL_NAME = 'Ultimate Backup'
+PANEL_BESIDE_ID = 'SolidScriptsAddinsPanel'
 
 # Resource location for command icons
 ICON_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'resources', '')
@@ -49,13 +52,18 @@ backup_running = False
 
 def start():
     """Executed when add-in is run."""
+    workspace = ui.workspaces.itemById(WORKSPACE_ID)
+    panels = workspace.toolbarTabs.itemById(TAB_ID).toolbarPanels
+
     cmd_def = ui.commandDefinitions.addButtonDefinition(CMD_ID, CMD_NAME, CMD_Description, ICON_FOLDER)
     futil.add_handler(cmd_def.commandCreated, command_created)
     futil.add_handler(app.registerCustomEvent(BACKUP_EVENT), run_backup)
 
-    workspace = ui.workspaces.itemById(WORKSPACE_ID)
-    panel = workspace.toolbarPanels.itemById(PANEL_ID)
-    control = panel.controls.addCommand(cmd_def, COMMAND_BESIDE_ID, False)
+    panel = panels.itemById(PANEL_ID)
+    if not panel:
+        panel = panels.add(PANEL_ID, PANEL_NAME, PANEL_BESIDE_ID, False)
+    control = panel.controls.addCommand(cmd_def)
+    control.isPromotedByDefault = IS_PROMOTED
     control.isPromoted = IS_PROMOTED
 
 
@@ -65,11 +73,13 @@ def stop():
     app.unregisterCustomEvent(BACKUP_EVENT)
     workspace = ui.workspaces.itemById(WORKSPACE_ID)
     panel = workspace.toolbarPanels.itemById(PANEL_ID)
-    command_control = panel.controls.itemById(CMD_ID)
+    command_control = panel.controls.itemById(CMD_ID) if panel else None
     command_definition = ui.commandDefinitions.itemById(CMD_ID)
 
     if command_control:
         command_control.deleteMe()
+    if panel and panel.controls.count == 0:
+        panel.deleteMe()
     if command_definition:
         command_definition.deleteMe()
 
@@ -78,7 +88,7 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
     """Called when user clicks the button in the UI."""
     futil.log(f'{CMD_NAME} Command Created Event')
     if pending_backup.clear():
-        ui.messageBox('The previous backup did not start. Select the scope and destination again.', CMD_NAME)
+        ui.messageBox('The previous backup did not start. Select the scope and destination again.', ADDIN_TITLE)
 
     # Set dialog size for better visibility
     args.command.setDialogInitialSize(480, 450)
@@ -103,7 +113,7 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
     for index, label in enumerate(('All Projects in Active Hub', 'Single Project', 'Specific Folder')):
         if not scope_dropdown.listItems.add(label, index == 0):
             args.command.isOKButtonVisible = False
-            ui.messageBox('Fusion could not load the backup scopes. Close the dialog and retry.', CMD_NAME)
+            ui.messageBox('Fusion could not load the backup scopes. Close the dialog and retry.', ADDIN_TITLE)
             return
     scope_dropdown.tooltip = 'Choose the projects or folder to back up.'
 
@@ -319,7 +329,7 @@ def execute_backup(backup_settings):
 
     try:
         # Phase 1: Analyze and create pre-export report
-        progressDialog.show(CMD_NAME, 'Analyzing files...', 0, 100, 0)
+        progressDialog.show(ADDIN_TITLE, 'Analyzing files...', 0, 100, 0)
 
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         output_folder = backup_paths.create_run(backup_settings['output_dir'], timestamp)
@@ -366,7 +376,7 @@ def execute_backup(backup_settings):
         # Ask if user wants to open the output folder
         result = ui.messageBox(
             msg,
-            CMD_NAME,
+            ADDIN_TITLE,
             adsk.core.MessageBoxButtonTypes.YesNoButtonType,
             adsk.core.MessageBoxIconTypes.QuestionIconType
         )
@@ -387,7 +397,7 @@ def execute_backup(backup_settings):
         if progressDialog:
             progressDialog.hide()
         location = backup_settings.get('directory', backup_settings['output_dir'])
-        ui.messageBox(f'Backup failed: {e}\n\nDestination: {location}', CMD_NAME)
+        ui.messageBox(f'Backup failed: {e}\n\nDestination: {location}', ADDIN_TITLE)
         futil.log(f'Backup error: {str(e)}')
 
 

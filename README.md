@@ -18,11 +18,11 @@ If you already have this add-in installed under a different name, stop it in **S
    | Windows | `%APPDATA%\Autodesk\Autodesk Fusion 360\API\AddIns\` |
 
 2. Open **Scripts and Add-Ins** in Fusion. Under **Add-Ins**, select **UltimateBackupForFusion** and click **Run**. **Run on Startup** is optional.
-3. In the Design workspace, find **Ultimate Backup for Fusion** in the utilities panel alongside **Scripts and Add-Ins**.
+3. In the **Design** workspace, open **Utilities**. The **Ultimate Backup** group sits beside **Add-Ins**.
 
 ## run a backup
 
-1. Save edits and wait for uploads to finish. Leave any unrelated work open.
+1. Save edits and wait for uploads to finish. In **Design > Utilities > Ultimate Backup**, click the blue gear icon for **Run Backup**. You can also choose **Run Backup** from the group's menu.
 2. Select **Specific Folder** and click **Choose Fusion folder** for a first run. This includes all subfolders. **Single Project** covers one project. **All Projects in Active Hub** covers the projects available in the current hub.
 3. Select **Fusion archive (F3D or F3Z)** for editable designs. Add STEP or STL if needed. Click **Choose backup directory** and select a writable local directory with room for the exports. On macOS, use a volume that supports hard links, such as APFS, so exports can be published without overwriting files.
 4. Click **Back up**. Fusion checks for cancellation during the scan, between designs and while waiting for F3Z downloads. A cloud job already submitted to Autodesk may still finish after cancellation.
@@ -81,7 +81,17 @@ The add-in exports the saved version identified during the scan. If a different 
 | Add `tests/UltimateBackupForFusionCheck` under **Scripts** in Fusion and click **Run** | Export a temporary solid in all three formats, reimport the F3D and check its volume |
 | Set `DEBUG = True` in `config.py` and restart the add-in | View details in the Text Commands window |
 
-The Fusion check logs a pass or failure and the location of `UltimateBackupForFusionCheck.json` in the system temporary directory. For the optional online test, select Python in **Text Commands** and substitute the absolute path to the checkout below. This scans an Autodesk sample folder, tests export with the sample closed and open, and checks that a separate unsaved sketch survives.
+The Fusion check logs a pass or failure and the location of `UltimateBackupForFusionCheck.json` in the system temporary directory. For the following checks, select Python in **Text Commands** and substitute the absolute path to the checkout.
+
+With the add-in running, check that **Run Backup** appears once, immediately after **Add-Ins** on **Utilities**, and is visible by default.
+
+```python
+import runpy; checks = runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py'); checks['check_ribbon']()
+```
+
+Stop the add-in in **Scripts and Add-Ins** and run `checks['check_blocked_start']()`. It checks that the button, empty group and command definition are gone, then temporarily reserves the command ID to verify that a failed start leaves no group. Start the add-in again and repeat `checks['check_ribbon']()`. Each check prints **PASS** on success.
+
+The optional online test scans an Autodesk sample folder, tests export with the sample closed and open, and checks that a separate unsaved sketch survives.
 
 ```python
 import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['run']('cloud')

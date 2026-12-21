@@ -27,12 +27,58 @@ def backup_command():
     try:
         sys.modules[name] = package
         spec.loader.exec_module(package)
-        TestCase().assertEqual(package.commands.backupCommand.CMD_NAME, 'Ultimate Backup for Fusion')
+        TestCase().assertEqual(package.commands.backupCommand.CMD_NAME, 'Run Backup')
         yield package.commands.backupCommand
     finally:
         for key in list(sys.modules):
             if key == name or key.startswith(name + '.'):
                 del sys.modules[key]
+
+
+def check_ribbon(running=True):
+    """Check the Design ribbon after starting or stopping the add-in."""
+    check = TestCase()
+    ui = adsk.core.Application.get().userInterface
+    workspace = ui.workspaces.itemById('FusionSolidEnvironment')
+    tab = workspace.toolbarTabs.itemById('ToolsTab')
+    panels = tab.toolbarPanels
+    command_id = 'erikbuild_UltimateBackupForFusion_backupCmd'
+    panel_id = f'{command_id}_panel'
+    # A tab can retain an invalid collection slot after a panel is deleted.
+    matches = [panel for panel in workspace.toolbarPanels if panel.controls.itemById(command_id)]
+    if not running:
+        check.assertEqual(matches, [])
+        check.assertIsNone(workspace.toolbarPanels.itemById(panel_id))
+        check.assertIsNone(ui.commandDefinitions.itemById(command_id))
+        print('PASS - Run Backup removed')
+        return
+
+    check.assertEqual([panel.name for panel in matches], ['Ultimate Backup'])
+    panel = panels.itemById(panel_id)
+    check.assertIsNotNone(panel)
+    check.assertEqual(matches[0].id, panel.id)
+    add_ins = panels.itemById('SolidScriptsAddinsPanel')
+    check.assertEqual(panel.indexWithinTab(tab.id), add_ins.indexWithinTab(tab.id) + 1)
+    button = panel.controls.itemById(command_id)
+    check.assertEqual(button.commandDefinition.name, 'Run Backup')
+    check.assertTrue(button.isPromoted)
+    check.assertTrue(button.isPromotedByDefault)
+    print('PASS - Run Backup on Utilities')
+
+
+def check_blocked_start():
+    """Reserve the command ID and check that a refused start leaves no empty group."""
+    check_ribbon(running=False)
+    with backup_command() as entry:
+        entry.ui.commandDefinitions.addButtonDefinition(entry.CMD_ID, entry.CMD_NAME, 'Reserved for test')
+        try:
+            with TestCase().assertRaises(RuntimeError):
+                entry.start()
+            workspace = entry.ui.workspaces.itemById(entry.WORKSPACE_ID)
+            TestCase().assertIsNone(workspace.toolbarPanels.itemById(entry.PANEL_ID))
+        finally:
+            entry.stop()
+    print('PASS - blocked start left no group')
 
 
 def close_fixture(document):

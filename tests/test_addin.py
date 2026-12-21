@@ -6,6 +6,14 @@ import unittest
 
 
 class FusionInstallation(unittest.TestCase):
+    def test_run_backup_icons_match_their_ribbon_sizes(self):
+        icons = Path(__file__).resolve().parents[1] / 'commands' / 'backupCommand' / 'resources'
+        for size in (16, 32, 64):
+            with self.subTest(size=size):
+                data = (icons / f'{size}x{size}.png').read_bytes()
+                self.assertEqual(data[:8], b'\x89PNG\r\n\x1a\n')
+                self.assertEqual(data[16:24], size.to_bytes(4, 'big') * 2)
+
     def test_addin_has_a_matching_manifest_and_entry_point(self):
         root = Path(__file__).resolve().parents[1]
         manifest, = root.glob('*.manifest')

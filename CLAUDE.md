@@ -12,11 +12,11 @@ Run `make test` for Python unit and filesystem tests. The dialog, cloud API and 
 
 ### Testing the Add-in
 
-1. The add-in must be tested from within Fusion 360:
-   - Open Fusion 360
-   - Go to Tools & Utilities tab → Add-Ins panel → Scripts and Add-Ins
+1. Test the add-in inside Fusion
+   - In the Design workspace, open Utilities > Add-Ins > Scripts and Add-Ins
    - In the Add-Ins tab, click the green "+" icon to add the add-in directory
    - Select the add-in from the list and click "Run"
+   - In Design > Utilities > Ultimate Backup, click Run Backup to open the backup dialog
 
 2. Debug mode is controlled via `config.py` (`DEBUG = True/False`)
    - When `DEBUG = True`, detailed logs are written to the Text Command window in Fusion 360
@@ -58,14 +58,14 @@ UltimateBackupForFusion/
 
 All commands follow a standard pattern (see `commands/backupCommand/entry.py`):
 
-1. **start()**: Creates command definition, registers it in UI, adds to toolbar
+1. **start()** registers Run Backup in the Ultimate Backup panel on the Design workspace's Utilities tab
 2. **command_created()**: Builds the command dialog/UI inputs, connects event handlers
 3. **Event handlers**:
    - `command_execute()` queues the selection for `run_backup()` after the command transaction ends
    - `command_input_changed()`: React to UI input changes
    - `command_validate_input()`: Validate inputs before allowing OK button
    - `command_destroy()`: Cleanup when command terminates
-4. **stop()** unregisters the custom event and removes UI controls and command definitions
+4. **stop()** unregisters the custom event and removes the button, empty panel and command definition
 
 ### Event Handler Management
 
