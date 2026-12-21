@@ -2,9 +2,11 @@
 # ABOUTME: Verifies Fusion archives, STEP exchange markers and binary STL triangle counts.
 
 from itertools import count
+import os
 from pathlib import Path
 import re
 import stat
+import time
 import unicodedata
 from zipfile import BadZipFile, ZipFile
 import zlib
@@ -52,6 +54,54 @@ def unique_name(name: str, used: set[str]) -> str:
         if key not in used:
             used.add(key)
             return candidate
+
+
+def archive_command(directory):
+    """Pass only the private download directory to Fusion's text command."""
+    if not Path(directory).is_absolute() or re.search(r'["\x00-\x1f]', str(directory)):
+        raise ValueError('Invalid F3Z download directory.')
+    return f'data.fileExport f3z "{directory}"'
+
+
+class ArchiveCancelled(InterruptedError):
+    """The user stopped an assembly export in Fusion."""
+
+
+def wait_for_archive(directory, cancelled, timeout=300):
+    """Wait for Fusion to finish writing the ZIP directory before verification."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if cancelled():
+            raise ArchiveCancelled('Cancelled while waiting for F3Z.')
+        files = list(Path(directory).iterdir())
+        candidates = [path for path in files if path.suffix.lower() == '.f3z']
+        if len(candidates) > 1:
+            raise OSError('Fusion returned multiple F3Z archives.')
+        if any(path.suffix.lower() == '.f3d' for path in files):
+            raise OSError('Fusion returned a standalone F3D for a linked assembly.')
+        if candidates:
+            path = candidates[0]
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise OSError('The F3Z download is not a regular file.')
+            try:
+                with ZipFile(path) as package:
+                    if {'Manifest.json', 'DesignDescription.json'} <= set(package.namelist()):
+                        return path
+            except (BadZipFile, PermissionError, FileNotFoundError):
+                # Fusion may still be writing, locking or renaming the download.
+                pass
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'No readable F3Z arrived within {timeout} seconds.')
+        time.sleep(0.1)
+
+
+def publish_export(temporary, destination):
+    """Publish a verified file from same-volume staging without replacing another file."""
+    if os.name == 'nt':
+        os.rename(temporary, destination)
+    else:
+        # The staging directory removes the temporary name after publication.
+        os.link(temporary, destination)
 
 
 def verify_export(path: str, succeeded: bool) -> int:

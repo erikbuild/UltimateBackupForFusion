@@ -2,11 +2,14 @@
 # ABOUTME: Exercises run allocation and export verification against real files.
 
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, Timer
 import unittest
 from zipfile import ZipFile
 
+import backup_paths
 from backup_paths import create_run, unique_name, verify_export
 
 
@@ -51,6 +54,76 @@ class BackupFiles(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_download_waits_for_the_zip_directory_to_arrive(self):
+        output = self.root / 'Assembly.F3Z'
+        stopped = Event()
+        with ZipFile(output, 'w') as archive:
+            archive.writestr('Manifest.json', b'{}')
+            archive.writestr('DesignDescription.json', b'{}')
+            with self.assertRaisesRegex(TimeoutError, 'F3Z'):
+                backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=0)
+
+        partial = output.rename(self.root / 'transfer.part')
+        delivery = Timer(0.05, partial.rename, args=(output,))
+        delivery.start()
+        self.addCleanup(delivery.join)
+        self.assertEqual(backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=2), output)
+
+    def test_an_embedded_design_does_not_finish_an_assembly_download(self):
+        design = BytesIO()
+        with ZipFile(design, 'w') as inner:
+            inner.writestr('Manifest.dat', b'part')
+            inner.writestr('Properties.dat', b'data')
+        output = self.root / 'assembly.f3z'
+        with output.open('wb') as stream, ZipFile(stream, 'w') as outer:
+            outer.writestr('part.f3d', design.getvalue())
+            stream.flush()
+            with self.assertRaises(TimeoutError):
+                backup_paths.wait_for_archive(self.root, Event().is_set, timeout=0)
+            outer.writestr('Manifest.json', b'{}')
+            outer.writestr('DesignDescription.json', b'{}')
+        self.assertEqual(backup_paths.wait_for_archive(self.root, Event().is_set, timeout=0), output)
+
+    def test_download_stops_on_cancel_and_rejects_ambiguous_files(self):
+        stopped = Event()
+        stopped.set()
+        with self.assertRaises(backup_paths.ArchiveCancelled):
+            backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=1)
+        stopped.clear()
+        for name in ('first.f3z', 'other.f3z'):
+            (self.root / name).write_bytes(b'unexpected')
+        with self.assertRaisesRegex(OSError, 'multiple'):
+            backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=1)
+
+    def test_cancel_during_an_incomplete_download(self):
+        partial = self.root / 'assembly.f3z'
+        partial.write_bytes(b'PK')
+        stopped = Event()
+        cancellation = Timer(0.05, stopped.set)
+        cancellation.start()
+        self.addCleanup(cancellation.join)
+        with self.assertRaisesRegex(backup_paths.ArchiveCancelled, 'waiting for F3Z'):
+            backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=2)
+        self.assertEqual(partial.read_bytes(), b'PK')
+
+    def test_download_rejects_a_standalone_archive_or_directory(self):
+        stopped = Event()
+        wrong = self.root / 'assembly.f3z.f3d'
+        wrong.touch()
+        with self.assertRaisesRegex(OSError, 'F3D'):
+            backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=1)
+        wrong.unlink()
+        (self.root / 'assembly.f3z').mkdir()
+        with self.assertRaisesRegex(OSError, 'regular file'):
+            backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=1)
+
+    def test_cloud_command_quotes_the_download_folder_and_rejects_injected_text(self):
+        path = self.root / 'export staging'
+        self.assertEqual(backup_paths.archive_command(path), f'data.fileExport f3z "{path}"')
+        for suffix in ('a"b', 'one\ntwo', 'end\rstart', 'a\0b'):
+            with self.assertRaises(ValueError):
+                backup_paths.archive_command(self.root / suffix)
+
     def test_concurrent_runs_cannot_reuse_or_overwrite_any_existing_path(self):
         stamp = '20261221_083001'
         existing = self.root / stamp
@@ -64,6 +137,19 @@ class BackupFiles(unittest.TestCase):
             self.assertEqual(run.parent, self.root)
             self.assertTrue(run.is_dir())
         self.assertEqual(existing.read_text(), 'preserve me')
+
+    def test_competing_exports_cannot_replace_the_winner(self):
+        destination = self.root / 'assembly.f3z'
+        candidates = [self.root / name for name in ('left', 'right')]
+        for path in candidates:
+            path.write_bytes(path.name.encode() * 1024)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = {pool.submit(backup_paths.publish_export, path, destination): path for path in candidates}
+        winner, = [path for job, path in jobs.items() if job.exception() is None]
+        failure, = [job.exception() for job in jobs if job.exception() is not None]
+        self.assertIsInstance(failure, FileExistsError)
+        self.assertEqual(destination.read_bytes(), winner.name.encode() * 1024)
 
     def test_refuses_relative_or_missing_destinations_and_unsafe_run_names(self):
         with self.assertRaises(ValueError):

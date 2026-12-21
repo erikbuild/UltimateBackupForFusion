@@ -9,6 +9,7 @@ import traceback
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest import TestCase
+from zipfile import ZipFile
 
 import adsk.core
 import adsk.fusion
@@ -99,6 +100,19 @@ def check_exports(app, entry, result):
         check.assertTrue(math.isclose(result['volume_cm3'], 6.0, rel_tol=1e-6), result)
 
 
+def select_sample(inventory, sample):
+    # Limit both exports to the pinned sample in the actual folder inventory.
+    check = TestCase()
+    project, = inventory['projects']
+    folder, = project['folders']
+    check.assertEqual(folder['id'], sample.parentFolder.id)
+    folder['files'] = [item for item in folder['files'] if item['version_id'] == sample.versionId]
+    check.assertEqual(len(folder['files']), 1)
+    check.assertEqual(folder['files'][0]['id'], sample.id)
+    folder['subfolders'] = []
+    folder['file_count'] = project['file_count'] = inventory['total_files'] = 1
+
+
 def check_cloud_design(app, entry, result):
     """Exercise the read-only 02-2D Strategies sample with and without an open tab."""
     check = TestCase()
@@ -123,7 +137,7 @@ def check_cloud_design(app, entry, result):
         with tempfile.TemporaryDirectory() as destination:
             cancelled = entry.perform_backup(
                 {**inventory, 'cancelled': True},
-                {**settings, 'directory': destination, 'formats': ['f3d']}, progress
+                {**settings, 'directory': destination, 'formats': ['fusion']}, progress
             )
             check.assertEqual(cancelled['status'], 'cancelled')
             check.assertEqual(cancelled['total_unprocessed'], inventory['total_files'])
@@ -140,20 +154,14 @@ def check_cloud_design(app, entry, result):
         [item.versionId for item in sample.parentFolder.dataFiles.asArray()]
     )
     check.assertEqual(inventory['total_files'], folder['file_count'])
-    # Limit both exports to the pinned sample in the actual folder inventory.
-    folder['files'] = [item for item in folder['files'] if item['id'] == sample.id]
-    check.assertEqual(len(folder['files']), 1)
-    check.assertEqual(folder['files'][0]['version_id'], sample.versionId)
-    folder['subfolders'] = []
-    folder['file_count'] = project['file_count'] = inventory['total_files'] = 1
+    select_sample(inventory, sample)
     original = app.activeDocument
     initial = list(app.documents)
     existing = next((doc for doc in initial if doc.isSaved and doc.dataFile.id == sample.id), None)
-    formats = ['f3d', 'step']
 
     def export(directory):
         directory.mkdir()
-        run_settings = {**settings, 'directory': str(directory), 'formats': formats}
+        run_settings = {**settings, 'directory': str(directory), 'formats': ['fusion', 'step']}
         check.assertEqual(app.activeDocument, original)
         progress.show('Checking sample backup', 'Exporting Autodesk sample', 0, 100)
         try:
@@ -177,7 +185,7 @@ def check_cloud_design(app, entry, result):
         check.assertEqual(outcome['project'], sample.parentProject.name)
         check.assertEqual(outcome['folder'], '/'.join(project['ancestors']))
         base = directory.joinpath(sample.parentProject.name, *project['ancestors'], f'{sample.name}_check')
-        result['sizes'][directory.name] = check_files(base, formats, outcome['formats'])
+        result['sizes'][directory.name] = check_files(base, ['f3d', 'step'], outcome['formats'])
 
     with tempfile.TemporaryDirectory() as destination, ExitStack() as documents:
         if existing is None:
@@ -197,24 +205,114 @@ def check_cloud_design(app, entry, result):
     check.assertFalse(any(doc.isValid and doc not in initial and doc.isSaved for doc in app.documents))
 
 
-def check_linked_design(sample):
-    """Check archive reporting even when the destination blocks the exchange export."""
+@contextmanager
+def unsaved_sketch(app):
+    original = app.activeDocument
+    with ExitStack() as stack:
+        if original:
+            stack.callback(restore_document, original)
+        unsaved = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
+        stack.callback(close_fixture, unsaved)
+        design = adsk.fusion.Design.cast(unsaved.products.itemByProductType('DesignProductType'))
+        root = design.rootComponent
+        sketch = root.sketches.add(root.xYConstructionPlane)
+        sketch.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(), 1)
+        yield unsaved
+        TestCase().assertTrue(unsaved.isValid and unsaved.isModified)
+        TestCase().assertEqual(sketch.sketchCurves.sketchCircles.count, 1)
+
+
+def saved_links(app, sample):
+    """Read the saved versions before the backup opens or exports the assembly."""
+    check = TestCase()
+    with ExitStack() as stack:
+        stack.callback(restore_document, app.activeDocument)
+        documents = list(app.documents)
+        assembly = next((doc for doc in documents if doc.isSaved and doc.dataFile.id == sample.id), None)
+        if assembly is None:
+            assembly = app.documents.open(sample)
+            check.assertIsNotNone(assembly)
+            if assembly not in documents:
+                stack.callback(close_fixture, assembly)
+        check.assertEqual(assembly.dataFile.versionId, sample.versionId)
+        check.assertFalse(assembly.isModified)
+        links = set()
+        for link in assembly.allDocumentReferences:
+            links.add((link.parentDocument.dataFile.versionId, link.dataFile.versionId))
+        check.assertTrue(any(parent == sample.versionId for parent, child in links))
+        return links
+
+
+def check_linked_design(sample, require_nested=False):
+    """Back up one saved assembly and exercise a blocked archive destination."""
     check = TestCase()
     check.assertTrue(sample.hasChildReferences)
-    with backup_command() as entry, tempfile.TemporaryDirectory() as directory:
-        blocked = Path(directory) / 'occupied'
-        blocked.touch()
-        target = {
-            'name': sample.name, 'id': sample.id, 'version_id': sample.versionId,
-            'version_number': sample.versionNumber, 'extension': sample.fileExtension.lower(),
-            'project': sample.parentProject.name, 'folder': sample.parentFolder.name,
-            'base_path': str(blocked / 'assembly')
+    app = adsk.core.Application.get()
+    progress = app.userInterface.createProgressDialog()
+    with backup_command() as entry, tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
+        original = stack.enter_context(unsaved_sketch(app))
+        settings = {
+            'scope': 'folder', 'selected_folder': sample.parentFolder.id,
+            'hub_id': app.data.activeHub.id, 'timestamp': 'check',
+            'directory': directory, 'formats': ['fusion', 'step']
         }
-        for formats in (['f3d'], ['f3d', 'step']):
-            outcome = entry.export_file(target, formats)
-            check.assertEqual(outcome['status'], 'failed')
-            check.assertTrue(outcome['formats'].get('f3d', {}).get('requires_f3z'), outcome)
-            check.assertEqual('error' in outcome, 'step' in formats)
+        progress.show('Checking assembly backup', 'Reading selected folder', 0, 100)
+        stack.callback(progress.hide)
+        roots = list(entry.selected_roots(settings))
+        inventory = entry.analyze_backup_scope(roots, settings['timestamp'], progress)
+        check.assertEqual(inventory['errors'], [])
+        select_sample(inventory, sample)
+        expected = saved_links(app, sample)
+        if require_nested:
+            check.assertTrue(any(parent != sample.versionId for parent, child in expected))
+        check.assertEqual(app.activeDocument, original)
+        report = entry.perform_backup(inventory, settings, progress)
+        check.assertEqual(app.activeDocument, original)
+        check.assertEqual(report['status'], 'complete', report)
+        check.assertEqual(report['total_f3z'], 1)
+        check.assertEqual(report['total_requires_f3z'], 0)
+        outcome, = report['exports']
+        check.assertEqual(outcome['version_id'], sample.versionId)
+        archive, = Path(directory).rglob('*.f3z')
+        check_files(archive, ['f3z', 'step'], outcome['formats'])
+        check.assertFalse(list(Path(directory).rglob('*.f3d')))
+        with ZipFile(archive) as package:
+            check.assertIsNone(package.testzip())
+            description = json.loads(package.read('DesignDescription.json'))
+            graph, = description['designDescription']['designGraphs']
+            designs = {item['id']: item for item in graph['designObjects']}
+            root_id, = graph['rootIds']
+            root = designs[root_id]
+            check.assertEqual(root['about'], sample.versionId)
+            archived = set()
+            for design in designs.values():
+                for reference in design.get('references', []):
+                    if reference['type'] == 'XREF':
+                        for key in reference['ids']:
+                            archived.add((design['about'], designs[key]['about']))
+            check.assertEqual(archived, expected)
+            members = {item['about']: item['relativePath'] for item in designs.values()}
+            for version in {sample.versionId} | {child for parent, child in expected}:
+                name = members[version]
+                check.assertTrue(name.endswith('.f3d'))
+                check.assertGreater(package.getinfo(name).file_size, 0)
+
+        archive.with_suffix('.step').unlink()
+        archive.write_bytes(b'occupied')
+        report = entry.perform_backup(inventory, settings, progress)
+        check.assertEqual(app.activeDocument, original)
+        check.assertEqual(archive.read_bytes(), b'occupied')
+        check.assertEqual(report['status'], 'incomplete', report)
+        check.assertEqual(report['total_f3z'], 0)
+        check.assertEqual(report['total_requires_f3z'], 1)
+        outcome, = report['exports']
+        check.assertEqual(outcome['status'], 'partial_success', outcome)
+        failure = outcome['formats']['f3z']
+        check.assertFalse(failure['success'])
+        check.assertTrue(failure['requires_f3z'])
+        check.assertIn('already exists', failure['error'])
+        check.assertIn('File > Export', failure['error'])
+        check_files(archive, ['step'], {'step': outcome['formats']['step']})
 
 
 def run(context):
@@ -228,15 +326,8 @@ def run(context):
                 stack.callback(restore_document, original)
             entry = stack.enter_context(backup_command())
             if context == 'cloud':
-                unsaved = app.documents.add(adsk.core.DocumentTypes.FusionDesignDocumentType)
-                stack.callback(close_fixture, unsaved)
-                design = adsk.fusion.Design.cast(unsaved.products.itemByProductType('DesignProductType'))
-                root = design.rootComponent
-                sketch = root.sketches.add(root.xYConstructionPlane)
-                sketch.sketchCurves.sketchCircles.addByCenterRadius(adsk.core.Point3D.create(), 1)
-                check_cloud_design(app, entry, result)
-                TestCase().assertTrue(unsaved.isValid and unsaved.isModified)
-                TestCase().assertEqual(sketch.sketchCurves.sketchCircles.count, 1)
+                with unsaved_sketch(app):
+                    check_cloud_design(app, entry, result)
             else:
                 check_exports(app, entry, result)
         result['passed'] = True

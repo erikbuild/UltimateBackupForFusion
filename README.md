@@ -22,17 +22,20 @@ Use an up-to-date Autodesk Fusion with the [cloud folder picker](https://help.au
 
 1. Save edits and wait for uploads to finish. Leave any unrelated work open.
 2. Select **Specific Folder** and click **Choose Fusion folder** for a first run. This includes all subfolders. **Single Project** covers one project. **All Projects in Active Hub** covers the projects available in the current hub.
-3. Select one or more formats and click **Choose backup directory**. Use a writable local directory with room for the exports.
-4. Click **Back up**. Fusion checks for cancellation while scanning and between designs. The current export can take time to finish.
+3. Select **Fusion archive (F3D or F3Z)** for editable designs. Add STEP or STL if needed. Click **Choose backup directory** and select a writable local directory with room for the exports. On macOS, use a volume that supports hard links, such as APFS, so exports can be published without overwriting files.
+4. Click **Back up**. Fusion checks for cancellation during the scan, between designs and while waiting for F3Z downloads. A cloud job already submitted to Autodesk may still finish after cancellation.
 5. Review the totals and open the backup folder from the completion dialog. A cancelled run keeps the files already exported.
 
 | format | use | verification before publishing |
 |---|---|---|
 | F3D | editable Fusion archive of one saved version of a self-contained design | readable ZIP contents and entry checksums |
+| F3Z | assembly with externally linked designs | selected root version, versioned parent-child links and integrity of embedded designs |
 | STEP | solid geometry for other CAD tools | opening and closing exchange markers |
 | STL | binary mesh for printing | positive triangle count and matching file size |
 
-**Linked assemblies need a separate F3Z archive.** When F3D is selected, the results flag each affected design with `requires_f3z`. Open each one in Fusion and use **File > Export** to save a [Fusion archive with external references](https://help.autodesk.com/view/fusion360/ENU/?contextId=TPD-DESIGN-EXPORT). STEP and STL can still succeed, but neither preserves editable Fusion history.
+**Fusion selects the archive format automatically.** For linked assemblies, keep Fusion online and leave the active tab alone while it requests the archive. Autodesk packages each F3Z in the cloud and may send a download-ready email for each assembly.
+
+The add-in waits up to five minutes per archive. It uses an [undocumented Fusion text command](https://forums.autodesk.com/t5/fusion-api-and-scripts-forum/is-it-possible-to-export-an-assembly-via-api/td-p/9769981) that could change with a Fusion update. If the download fails or the references do not match, open the named design and use **File > Export** to save a [Fusion archive with external references](https://help.autodesk.com/view/fusion360/ENU/?contextId=TPD-DESIGN-EXPORT). Verified STEP and STL files remain available.
 
 ## output structure
 
@@ -47,7 +50,7 @@ Each run gets a distinct folder. The add-in preserves the project and folder hie
         ├── <Folder Name>/
         │   ├── design1_<timestamp>.f3d
         │   ├── design1_<timestamp>.step
-        │   └── design2_<timestamp>.f3d
+        │   └── assembly_<timestamp>.f3z
         └── <Subfolder Name>/
             └── design3_<timestamp>.f3d
 ```
@@ -56,12 +59,13 @@ Each run gets a distinct folder. The add-in preserves the project and folder hie
 
 | report | what to check |
 |---|---|
-| `backup_analysis_<timestamp>.json` | Inventory of saved versions, selected formats, scan errors and whether scanning was cancelled |
-| `backup_results_<timestamp>.json` | Run status, totals, version IDs, per-format paths and sizes, errors and skipped items |
+| `backup_analysis_<timestamp>.json` | Inventory of saved versions, selected formats (`fusion` covers both archive types), scan errors and whether scanning was cancelled |
+| `backup_results_<timestamp>.json` | Actual formats, paths and sizes, version IDs, errors and skipped items. `total_f3z` counts verified assemblies and `total_requires_f3z` counts assemblies needing manual export |
 
 - **Complete** means every inventoried file exported in every requested format. Open a representative F3D in Fusion and check its geometry before relying on the backup.
+- To restore an F3Z, use **Upload** in a separate, empty Fusion cloud folder. Wait for processing, open the restored assembly and check the linked components. [Fusion creates cloud copies during import](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_ImportManager_createFusionArchiveImportOptions.htm).
 - **Incomplete** includes partial exports, unsupported files such as drawings, inaccessible folders and document close errors. Look for `error`, `errors`, `reason`, `close_error` and `requires_f3z` in the results.
-- **Cancelled** counts unprocessed files from the inventory gathered so far. **No files found** means the selected scope was empty.
+- **Cancelled** counts unprocessed files from the inventory gathered so far. If an exchange file finished before you cancelled an F3Z download, the design counts as partially exported. **No files found** means the selected scope was empty.
 - A missing results report means the run is unconfirmed. Check disk space and permissions and repeat the backup. Keep the previous verified backup until you have checked its replacement.
 
 The add-in exports the saved version identified during the scan. If a different version is open or there are unsaved edits, save or close the affected document and retry. The add-in leaves your open documents alone and only closes unmodified documents it opened itself.
@@ -81,10 +85,10 @@ The Fusion check logs a pass or failure and the location of `FusionBackupCheck.j
 import runpy; runpy.run_path('/path/to/tests/FusionBackupCheck/FusionBackupCheck.py')['run']('cloud')
 ```
 
-To test the F3Z warning, open a saved linked assembly and run the following check in the same Python console. It uses an intentionally unavailable temporary destination and leaves the assembly open.
+To test linked backups, open a saved assembly without unsaved edits and run this in the Python console. The test requests a real cloud export, verifies its links and checks that a blocked F3Z path preserves an existing file and allows STEP to succeed. It leaves the assembly open.
 
 ```python
-runpy.run_path('/path/to/tests/FusionBackupCheck/FusionBackupCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
+import runpy; runpy.run_path('/path/to/tests/FusionBackupCheck/FusionBackupCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
 ```
 
 | path | purpose |
@@ -93,6 +97,7 @@ runpy.run_path('/path/to/tests/FusionBackupCheck/FusionBackupCheck.py')['check_l
 | `commands/backupCommand/entry.py` | Fusion dialog, cloud inventory and document lifecycle |
 | `backup.py` | scope validation, outcome totals and JSON reports |
 | `backup_paths.py` | local file naming and export checks |
+| `assembly_archive.py` | F3Z manifests, versioned links and nested file integrity |
 | `lib/fusionAddInUtils/` | Autodesk event and logging utilities |
 
 ## troubleshooting

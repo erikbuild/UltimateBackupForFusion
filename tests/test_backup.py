@@ -16,6 +16,14 @@ def folder(name, *children, files=()):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_native_archive_follows_references_without_changing_exchange_formats(self):
+        formats = ['fusion', 'step', 'stl']
+        self.assertEqual(backup.design_formats(formats, linked=True), ['step', 'stl', 'f3z'])
+        self.assertEqual(backup.design_formats(formats, linked=False), ['step', 'stl', 'f3d'])
+        self.assertEqual(backup.design_formats(['step'], linked=True), ['step'])
+        self.assertEqual(backup.design_formats(['fusion'], linked=True), ['f3z'])
+        self.assertEqual(formats, ['fusion', 'step', 'stl'])
+
     def test_retry_rejects_a_late_event_and_runs_only_once(self):
         request = backup.PendingBackup()
         first = request.queue({'scope': 'all_projects'})
@@ -68,10 +76,20 @@ class InventoryTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_verified_assemblies_are_complete_and_need_no_manual_export(self):
+        entries = [
+            {'status': 'success', 'formats': {'f3z': {'success': True}}},
+            {'status': 'success', 'formats': {'f3d': {'success': True}}}
+        ]
+        report = report_results('stamp', 2, entries)
+        self.assertEqual(report['total_f3z'], 1)
+        self.assertEqual(report['total_requires_f3z'], 0)
+        self.assertEqual(report['status'], 'complete')
+
     def test_linked_designs_are_identifiable_even_when_exchange_files_succeed(self):
         entries = [
             {'status': 'partial_success', 'formats': {
-                'f3d': {'success': False, 'requires_f3z': True}, 'step': {'success': True}
+                'f3z': {'success': False, 'requires_f3z': True}, 'step': {'success': True}
             }},
             {'status': 'failed', 'formats': {'f3d': {'success': False, 'error': 'disk full'}}}
         ]
@@ -121,6 +139,19 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(saved['total_skipped'], 1)
             self.assertEqual(saved['status'], 'cancelled')
             self.assertEqual(os.listdir(output), ['backup_results_stamp.json'])
+
+    def test_cancelled_assembly_does_not_count_as_a_failed_or_manual_export(self):
+        for exchange in ({}, {'step': {'success': True}}):
+            with self.subTest(exchange=exchange):
+                formats = {**exchange, 'f3z': {'success': False, 'cancelled': True}}
+                entry = {'status': export_status(formats), 'formats': formats}
+                results = report_results('stamp', 2, [entry], cancelled=True)
+                self.assertEqual(results['status'], 'cancelled')
+                self.assertEqual(results['total_failed'], 0)
+                self.assertEqual(results['total_requires_f3z'], 0)
+                self.assertEqual(results['total_partial'], 1 if exchange else 0)
+                self.assertEqual(results['total_unprocessed'], 1 if exchange else 2)
+                self.assertEqual(entry['status'], 'partial_success' if exchange else 'cancelled')
 
     def test_incomplete_and_empty_runs_are_distinct_from_success(self):
         for status in ('failed', 'partial_success', 'skipped'):

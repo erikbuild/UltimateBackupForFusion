@@ -3,7 +3,7 @@
 	"type":	"addin",
 	"author":	"erikbuild",
 	"description":	{
-		"":	"Back up saved Fusion designs to local F3D, STEP and STL files with an inventory and export results."
+		"":	"Back up Fusion designs and linked assemblies to verified F3D, F3Z, STEP and STL files with JSON reports."
 	},
 	"version":	"",
 	"runOnStartup":	false,

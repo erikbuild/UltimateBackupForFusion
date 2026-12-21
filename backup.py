@@ -48,9 +48,19 @@ def valid_selection(scope, project_id, folder_id):
     return scope == 'all_projects'
 
 
+def design_formats(formats, linked):
+    """Finish exchange exports before waiting for a cloud archive."""
+    extensions = [name for name in formats if name != 'fusion']
+    if 'fusion' in formats:
+        extensions.append('f3z' if linked else 'f3d')
+    return extensions
+
+
 def export_status(formats):
     succeeded = sum(item['success'] for item in formats.values())
     if not succeeded:
+        if formats and all(item.get('cancelled') for item in formats.values()):
+            return 'cancelled'
         return 'failed'
     return 'success' if succeeded == len(formats) else 'partial_success'
 
@@ -58,6 +68,7 @@ def export_status(formats):
 def report_results(timestamp, total, exports, cancelled=False, errors=()):
     counts = Counter(item['status'] for item in exports)
     close_errors = sum('close_error' in item for item in exports)
+    assemblies = [item.get('formats', {}).get('f3z', {}) for item in exports]
     if cancelled:
         status = 'cancelled'
     elif errors or counts['success'] != total or close_errors:
@@ -76,10 +87,9 @@ def report_results(timestamp, total, exports, cancelled=False, errors=()):
         'total_failed': counts['failed'],
         'total_skipped': counts['skipped'],
         'total_close_errors': close_errors,
-        'total_requires_f3z': sum(
-            bool(item.get('formats', {}).get('f3d', {}).get('requires_f3z')) for item in exports
-        ),
-        'total_unprocessed': total - len(exports),
+        'total_f3z': sum(bool(item.get('success')) for item in assemblies),
+        'total_requires_f3z': sum(bool(item.get('requires_f3z')) for item in assemblies),
+        'total_unprocessed': total - len(exports) + counts['cancelled'],
         'errors': list(errors),
         'exports': exports
     }

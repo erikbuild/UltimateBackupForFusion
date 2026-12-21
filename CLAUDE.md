@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-UltimateFusionBackup exports saved Autodesk Fusion designs as F3D, STEP and STL with JSON inventory and results reports. Linked assemblies need a separate manual F3Z export.
+UltimateFusionBackup exports saved Autodesk Fusion designs as F3D or F3Z, STEP and STL with JSON inventory and results reports. A failed F3Z check flags the assembly for manual export.
 
 ## Development Environment
 
@@ -30,6 +30,7 @@ UltimateFusionBackup/
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
 ├── backup.py                      # Selection and results
 ├── backup_paths.py                # Portable filenames and export integrity
+├── assembly_archive.py            # Linked assembly validation
 ├── tests/                         # Python tests and FusionBackupCheck
 ├── commands/                      # Command modules
 │   ├── __init__.py               # Registers and manages all commands
@@ -88,7 +89,9 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
 
 3. **Export Phase** (`perform_backup()`):
    - Resolves the inventoried version and checks for open documents and unsaved edits
-   - Verifies F3D, STEP and STL outputs before moving them into the local project tree
+   - Maps the Fusion archive selection to F3D for standalone designs and F3Z for linked assemblies
+   - Sends one F3Z request at a time for the active saved document and processes Fusion events while waiting
+   - Verifies each export before moving it into the local project tree
    - Closes only unchanged documents opened by the backup and restores the original tab when available
 
 4. **Post-Export Report** (`create_post_export_report()`):

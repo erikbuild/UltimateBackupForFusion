@@ -1,7 +1,7 @@
 # Ultimate Fusion Backup
 
 Ultimate Fusion Backup runs inside Autodesk Fusion on macOS and Windows. It exports
-designs from selected projects or folders as F3D, STEP, or STL files and writes
+designs from selected projects or folders as F3D, F3Z, STEP, or STL files and writes
 JSON reports before and after export.
 
 ## apps
@@ -161,6 +161,16 @@ changelogs are owned per app (`apps/*/docs/CHANGELOG.md`); this section is for c
 decisions.
 
 <!-- add entries below -->
+
+- 2026-12-21 - Restoring three F3Z assemblies into empty cloud folders reproduced
+  all 23 links. One configuration resolved through Fusion's system project.
+  Its occurrence's `configuredDataFile` pointed to the restored design. Keep the
+  configured design in the package even when it has no incoming XREF.
+
+- 2026-12-21 - Fusion 2707.1.23 on macOS returned success for a linked archive
+  request through ExportManager but produced a standalone F3D. The undocumented
+  `data.fileExport f3z` command returned in under three seconds and delivered the
+  three archives in 32 to 49 seconds. Verify the saved root and versioned links.
 
 - 2026-12-21 - Fusion 2707.1.23 on macOS delivered a custom event even when
   `fireCustomEvent` returned false. The callback consumes the pending selection.
