@@ -1,0 +1,44 @@
+# ── secrets and env ──
+.env
+.env.*
+!.env.example
+!.env.sample
+!**/.env.example
+!**/.env.sample
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.p8
+*.mobileprovision
+*.provisionprofile
+credentials.json
+service-account*.json
+*-credentials.json
+.npmrc
+
+# ── data dumps ──
+*.sql
+*.dump
+*.pgdump
+
+# ── dependencies and build output ──
+__pycache__/
+*.py[cod]
+node_modules/
+.npm/
+dist/
+.next/
+.nuxt/
+DerivedData/
+xcuserdata/
+
+# ── local state ──
+.claude/settings.local.json
+.claude/config-audit.log
+
+# ── editor and os ──
+*.swp
+*.swo
+.DS_Store

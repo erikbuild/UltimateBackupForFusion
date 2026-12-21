@@ -1,0 +1,16 @@
+{
+  "sql_exempt_paths": [
+    "docker/postgres/config/init/",
+    "templates/sql_init/",
+    "migrations/",
+    "db/migrate/",
+    "db/migrations/",
+    "db/queries/",
+    "db/schema.sql",
+    "prisma/migrations/",
+    "alembic/versions/",
+    "drizzle/",
+    "supabase/migrations/"
+  ],
+  "env_allowed_suffixes": [".example", ".sample"]
+}

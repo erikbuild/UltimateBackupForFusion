@@ -1,0 +1,58 @@
+# https://editorconfig.org/
+#
+# read natively by vs code, jetbrains, zed, neovim, vim, sublime, xcode,
+# emacs, pycharm, webstorm, rider — no plugin needed. prettier and most
+# formatters also honour it.
+
+root = true
+
+# defaults for every file
+[*]
+indent_style = space
+indent_size = 2
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+max_line_length = 120
+
+# python and similar 4-space languages
+[*.{py,pyi,rst}]
+indent_size = 4
+
+# go uses tabs
+[*.go]
+indent_style = tab
+
+# makefiles require real tabs — otherwise `missing separator` errors
+[{Makefile,makefile,*.mk,*.make,GNUmakefile}]
+indent_style = tab
+indent_size = 4
+
+# markdown keeps trailing whitespace for hard breaks
+[*.md]
+trim_trailing_whitespace = false
+max_line_length = off
+
+# json / jsonc / yaml / toml — 2 spaces
+[*.{json,jsonc,yaml,yml,toml}]
+indent_size = 2
+
+# shell scripts — 2 spaces (not 4) to keep nested pipelines readable
+[*.{sh,bash,zsh}]
+indent_size = 2
+
+# dockerfiles
+[{Dockerfile,Dockerfile.*,*.dockerfile}]
+indent_size = 2
+
+# windows-native scripts keep CRLF
+[*.{bat,cmd,ps1}]
+end_of_line = crlf
+
+# lockfiles and generated files — don't reformat
+[{package-lock.json,pnpm-lock.yaml,yarn.lock,poetry.lock,uv.lock,Cargo.lock,composer.lock,Gemfile.lock,go.sum}]
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset

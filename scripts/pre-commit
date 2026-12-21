@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# erikbuild-toolkit-hook: pre-commit
+# pre-commit hook
+#
+# blocks: secrets in staged content, sensitive file types, source maps,
+# private keys, credential json, sql dumps, files larger than the limit.
+#
+# install: make install-hooks
+# bypass: never. if a hit is a false positive, scrub the value or move it
+# out of the staged diff. do NOT use --no-verify.
+set -euo pipefail
+
+# git hooks run with a minimal PATH. add the common user-install dirs so
+# tools like gitleaks (installed by `make install-gitleaks`) are found.
+export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
+
+RED='\033[0;31m'
+YELLOW='\033[0;33m'
+NC='\033[0m'
+
+ERRORS=0
+MAX_FILE_BYTES=2097152   # 2 mb
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null || true)
+if [ -z "$STAGED" ]; then
+    exit 0
+fi
+
+# helpers
+fail() { echo -e "${RED}BLOCKED:${NC} $1"; ERRORS=$((ERRORS + 1)); }
+warn() { echo -e "${YELLOW}WARNING:${NC} $1"; }
+indent() { while IFS= read -r line; do printf '    %s\n' "$line"; done; }
+
+# 1. .env files (only .env.example and .env.sample allowed)
+ENV_FILES=$(echo "$STAGED" | grep -E '(^|/)\.env($|\..*$)' | grep -vE '\.(example|sample)$' || true)
+if [ -n "$ENV_FILES" ]; then
+    fail ".env file(s) staged — these contain real secrets:"
+    echo "$ENV_FILES" | indent
+    echo "    fix: edit .env.example for the template; never commit .env"
+fi
+
+# 2. sql dumps (init scripts and migrations are exempt)
+#    exempt paths loaded from shared config — single source of truth.
+EXEMPTIONS_FILE="scripts/security-exemptions.json"
+SQL_EXEMPT_RE=""
+if [ -f "$EXEMPTIONS_FILE" ] && command -v jq >/dev/null 2>&1; then
+  SQL_EXEMPT_RE=$(jq -r '[.sql_exempt_paths[] | gsub("/"; "\\/")] | join("|")' "$EXEMPTIONS_FILE" 2>/dev/null || echo "")
+fi
+if [ -z "$SQL_EXEMPT_RE" ]; then
+  SQL_EXEMPT_RE="docker/postgres/config/init/|templates/sql_init/|migrations/|db/migrate/|prisma/migrations/|alembic/versions/|drizzle/|supabase/migrations/"
+fi
+SQL_FILES=$(echo "$STAGED" \
+    | grep -E '\.(sql|sql\.gz|sql\.bz2|dump|pgdump)$' \
+    | grep -vE "($SQL_EXEMPT_RE)" || true)
+if [ -n "$SQL_FILES" ]; then
+    fail "sql dump(s) staged — may contain pii or auth tokens:"
+    echo "$SQL_FILES" | indent
+    echo "    fix: dumps belong in backup/, which must be gitignored"
+fi
+
+# 3. source maps
+MAP_FILES=$(echo "$STAGED" | grep -E '\.map$' || true)
+if [ -n "$MAP_FILES" ]; then
+    fail "source map(s) staged — expose application internals:"
+    echo "$MAP_FILES" | indent
+fi
+
+# 4. private keys / cert stores
+KEY_FILES=$(echo "$STAGED" | grep -E '\.(pem|key|p12|pfx|jks|pkcs12|keystore|p8|mobileprovision|provisionprofile)$' || true)
+if [ -n "$KEY_FILES" ]; then
+    fail "private key / cert store file(s) staged:"
+    echo "$KEY_FILES" | indent
+fi
+
+# 5. credential json
+CRED_FILES=$(echo "$STAGED" | grep -E '(credentials\.json|service-account.*\.json|gcp-.*\.json|.*-credentials\.json)$' || true)
+if [ -n "$CRED_FILES" ]; then
+    fail "credential json file(s) staged:"
+    echo "$CRED_FILES" | indent
+fi
+
+# 6. ssh private keys by filename
+SSH_FILES=$(echo "$STAGED" | grep -E '(^|/)(id_rsa|id_ed25519|id_ecdsa|id_dsa)$' || true)
+if [ -n "$SSH_FILES" ]; then
+    fail "ssh private key file(s) staged:"
+    echo "$SSH_FILES" | indent
+fi
+
+# 7. package-registry auth files
+REGISTRY_FILES=$(echo "$STAGED" | grep -E '(^|/)(\.npmrc|\.pypirc)$' || true)
+if [ -n "$REGISTRY_FILES" ]; then
+    # only block if the file actually contains an auth token
+    for f in $REGISTRY_FILES; do
+        if grep -qE '(_authToken|_password|_auth)' "$f" 2>/dev/null; then
+            fail "$f contains a registry auth token"
+        fi
+    done
+fi
+
+# 8. scan staged diff content for secrets.
+#    primary: gitleaks (if installed) — 150+ maintained patterns, fast.
+#    fallback: our own regex set below — works offline, smaller coverage.
+#    install gitleaks: `make install-gitleaks`
+
+if command -v gitleaks >/dev/null 2>&1; then
+    # `gitleaks git --staged --exit-code 1` is the modern pre-commit pattern
+    # (v8+). exits 1 on findings, 0 when clean. redact keeps the actual secret
+    # out of the terminal output.
+    if ! gitleaks git --staged --no-banner --redact --exit-code 1 >/tmp/gitleaks.$$ 2>&1; then
+        fail "gitleaks found secret(s) in staged content:"
+        sed 's/^/    /' /tmp/gitleaks.$$
+        rm -f /tmp/gitleaks.$$
+    else
+        rm -f /tmp/gitleaks.$$
+    fi
+fi
+
+# regex fallback (defence in depth — also runs when gitleaks IS installed). the
+# patterns live in scripts/lib/secret-patterns.txt, shared with pre-push and the
+# history scan. a list that cannot be read blocks the commit: staged content
+# went unscanned
+SECRET_PATTERNS=()
+PATTERNS_FILE="scripts/lib/secret-patterns.txt"
+if [ -f scripts/lib/secret-patterns.sh ] && . scripts/lib/secret-patterns.sh \
+    && patterns=$(secret_patterns "$PATTERNS_FILE"); then
+    while IFS= read -r pattern; do
+        SECRET_PATTERNS+=("$pattern")
+    done <<<"$patterns"
+else
+    fail "cannot read the secret-pattern list $PATTERNS_FILE, so staged content was not scanned"
+fi
+
+DIFF=$(git diff --cached -U0 --no-color | grep -E '^\+' || true)
+for pattern in ${SECRET_PATTERNS[@]+"${SECRET_PATTERNS[@]}"}; do
+    # -- so a pattern starting with dashes (the private-key block) is never
+    # parsed as grep options. exit >= 2 means the pattern itself failed to
+    # compile - that disables a check, so it fails the hook, not just stderr
+    rc=0
+    MATCHES=$(printf '%s\n' "$DIFF" | grep -nE -- "$pattern") || rc=$?
+    if [ "$rc" -ge 2 ]; then
+        fail "secret pattern failed to compile: $pattern"
+        continue
+    fi
+    if [ -n "$MATCHES" ]; then
+        fail "possible secret matching: $pattern"
+        printf '%s\n' "$MATCHES" | head -3 | sed 's/^/    /'
+    fi
+done
+
+# 9. large files (>2 mb)
+for file in $STAGED; do
+    if [ -f "$file" ]; then
+        SIZE=$(wc -c < "$file" 2>/dev/null || echo 0)
+        if [ "$SIZE" -gt "$MAX_FILE_BYTES" ]; then
+            SIZE_MB=$(( (SIZE + 1048575) / 1048576 ))
+            warn "$file is ${SIZE_MB} mb. consider git lfs or .gitignore"
+        fi
+    fi
+done
+
+# 10. changelog reminder for notable commits
+# soft warning only — does not block. checks if the commit touches code
+# but docs/CHANGELOG.md is not staged. skips refactor/docs/test/style/chore
+# prefixes since those are internal changes that may not need logging.
+if [ -f "docs/CHANGELOG.md" ]; then
+    CHANGELOG_STAGED=false
+    for file in $STAGED; do
+        case "$file" in docs/CHANGELOG.md) CHANGELOG_STAGED=true ;; esac
+    done
+    if [ "$CHANGELOG_STAGED" = false ]; then
+        # check if any staged file is outside docs/ and templates/
+        HAS_NOTABLE=false
+        for file in $STAGED; do
+            case "$file" in
+                docs/*|templates/*|*.md) ;;
+                *) HAS_NOTABLE=true ;;
+            esac
+        done
+        if [ "$HAS_NOTABLE" = true ]; then
+            warn "notable files changed but docs/CHANGELOG.md not staged. update it if this change is user-visible"
+        fi
+    fi
+fi
+
+# result
+if [ "$ERRORS" -gt 0 ]; then
+    echo ""
+    echo -e "${RED}commit blocked.${NC} fix the issues above. do not pass --no-verify."
+    exit 1
+fi
+
+exit 0

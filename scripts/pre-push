@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# erikbuild-toolkit-hook: pre-push
+# pre-push hook — runs fast security checks before allowing git push.
+#
+# blocks push if: tracked sensitive files, missing gitignore patterns,
+# or secrets detected in staged content.
+#
+# install after the repository passes its baseline: make enable-push-gate
+# bypass: humans only. --no-verify is blocked for AI agents by
+# block-dangerous-bash hook. if a human needs to bypass, they accept
+# the risk: git push --no-verify
+#
+# this runs the FAST checks only (no trivy/semgrep/osv-scanner).
+# for the full battery, use: make preflight
+set -euo pipefail
+
+export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
+
+# Git passes one update per stdin line. Validate the exact commit tree for each
+# update, not the index or working tree, because staged and unstaged fixes are
+# not part of the push. `make prepush-ready` explicitly selects the working
+# tree while a migration is still being prepared.
+if [ "${1:-}" != "--working-tree" ]; then
+  toolkit_scripts=${TOOLKIT_SCRIPTS_DIR:-$(git rev-parse --show-toplevel)/scripts}
+  for pkg in $(git ls-files '*package.json' | grep -v node_modules); do
+    dir=$(dirname "$pkg")
+    if ! bash "$toolkit_scripts/check-npm-pins.sh" "$dir" >/dev/null 2>&1; then
+      echo "[pre-push] BLOCKED: effective npm policy is invalid in $dir; check its ignored .npmrc" >&2
+      exit 1
+    fi
+  done
+  updates=$(mktemp)
+  trap 'rm -f "$updates"' EXIT
+  cat >"$updates"
+  if [ ! -s "$updates" ]; then
+    printf '%s %s %s %s\n' HEAD "$(git rev-parse HEAD)" none 0000000000000000000000000000000000000000 >"$updates"
+  fi
+  status=0
+  current_script=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+  while IFS=' ' read -r local_ref local_sha remote_ref remote_sha; do
+    case "$local_sha" in 0000000000000000000000000000000000000000) continue ;; esac
+    snapshot=$(mktemp -d)
+    rmdir "$snapshot"
+    if ! git worktree add --detach "$snapshot" "$local_sha" >/dev/null 2>&1; then
+      echo "[pre-push] BLOCKED: cannot read pushed revision $local_ref ($local_sha)" >&2
+      status=1
+      continue
+    fi
+    (
+      cd "$snapshot"
+      REVISION_SNAPSHOT=1 TOOLKIT_SCRIPTS_DIR="$toolkit_scripts" bash "$current_script" --working-tree
+    ) || status=1
+    git worktree remove --force "$snapshot" >/dev/null 2>&1 || status=1
+  done <"$updates"
+  exit "$status"
+fi
+
+log() { printf '[pre-push] %s\n' "$*"; }
+fail() { printf '[pre-push] BLOCKED: %s\n' "$*" >&2; EXIT=1; }
+EXIT=0
+TOOLKIT_SCRIPTS_DIR=${TOOLKIT_SCRIPTS_DIR:-scripts}
+
+# ── 1. tracked sensitive files ──
+log "checking for tracked sensitive files..."
+if [ -f "$TOOLKIT_SCRIPTS_DIR/audit/check-tracked-sensitive.sh" ]; then
+  if ! bash "$TOOLKIT_SCRIPTS_DIR/audit/check-tracked-sensitive.sh" >/dev/null 2>&1; then
+    fail "sensitive files tracked in git. details: bash scripts/audit/check-tracked-sensitive.sh"
+  fi
+else
+  # inline fallback if audit scripts not installed
+  hits=""
+  for pat in '*.env' '.env' '.env.*' '*.pem' '*.key' '*.p12' '*.p8' '*.mobileprovision' '*.provisionprofile' '*credentials*.json' '*.map' 'id_rsa' 'id_ed25519'; do
+    found="$(git ls-files "$pat" 2>/dev/null | grep -vE '\.(example|sample)$' || true)"
+    [ -n "$found" ] && hits="$hits$found"$'\n'
+  done
+  if [ -n "$hits" ]; then
+    fail "sensitive files tracked: $(echo "$hits" | wc -l | tr -d ' ') file(s)"
+  fi
+fi
+
+# ── 2. gitignore coverage ──
+log "checking gitignore patterns..."
+if [ -f "$TOOLKIT_SCRIPTS_DIR/audit/check-gitignore-coverage.sh" ]; then
+  if ! bash "$TOOLKIT_SCRIPTS_DIR/audit/check-gitignore-coverage.sh" >/dev/null 2>&1; then
+    fail "gitignore missing safety patterns. details: bash scripts/audit/check-gitignore-coverage.sh"
+  fi
+fi
+
+# ── 3. secrets in current content (fast — no gitleaks, just regex) ──
+log "scanning for secrets..."
+# the patterns live in scripts/lib/secret-patterns.txt, shared with pre-commit
+# and the history scan. a list that cannot be read blocks the push: the content
+# went unscanned
+PATTERNS_FILE="$TOOLKIT_SCRIPTS_DIR/lib/secret-patterns.txt"
+PATTERNS=""
+if [ -f "$TOOLKIT_SCRIPTS_DIR/lib/secret-patterns.sh" ] && . "$TOOLKIT_SCRIPTS_DIR/lib/secret-patterns.sh" \
+    && patterns=$(secret_patterns "$PATTERNS_FILE"); then
+  PATTERNS=$(printf '%s\n' "$patterns" | paste -sd '|' -)
+else
+  fail "cannot read the secret-pattern list $PATTERNS_FILE, so content was not scanned"
+fi
+
+POLICY_EXCLUDES=':(exclude).claude/commands/audit.md :(exclude).claude/rules/security.md :(exclude)scripts/pre-commit :(exclude)scripts/pre-push :(exclude)scripts/audit/check-secret-history.sh :(exclude)scripts/lib/check_env_example.py'
+if [ -z "$PATTERNS" ]; then
+  MATCHES=""
+elif [ "${REVISION_SNAPSHOT:-0}" = 1 ]; then
+  MATCHES="$(git grep -nE -- "$PATTERNS" HEAD -- . $POLICY_EXCLUDES 2>/dev/null || true)"
+else
+  MATCHES=""
+  for candidate in $(git diff --cached --name-only --diff-filter=ACMR); do
+    case "$candidate" in
+      .claude/commands/audit.md|.claude/rules/security.md|scripts/pre-commit|scripts/pre-push|scripts/audit/check-secret-history.sh|scripts/lib/check_env_example.py) continue ;;
+    esac
+    found=$(git diff --cached -U0 --no-color -- "$candidate" | grep -E '^\+' | grep -E -- "$PATTERNS" || true)
+    [ -z "$found" ] || MATCHES="$MATCHES$found\n"
+  done
+fi
+if [ -n "$MATCHES" ]; then
+  fail "possible secret in staged content. inspect: git diff --cached"
+fi
+
+# ── 4. dependency version pinning ──
+# check every tracked package.json (root and nested apps like web/), not just the root
+if [ -f "$TOOLKIT_SCRIPTS_DIR/check-npm-pins.sh" ]; then
+  for pkg in $(git ls-files '*package.json' | grep -v node_modules); do
+    dir="$(dirname "$pkg")"
+    log "checking npm version pins in $dir..."
+    npm_config_mode=""
+    [ "${REVISION_SNAPSHOT:-0}" = 1 ] && npm_config_mode="--template"
+    if ! bash "$TOOLKIT_SCRIPTS_DIR/check-npm-pins.sh" "$dir" $npm_config_mode >/dev/null 2>&1; then
+      fail "js dependencies not pinned in $dir. run: bash scripts/check-npm-pins.sh $dir"
+    fi
+  done
+fi
+
+# ── 5. Python lockfile policy ──
+# Check repository state on every push, including the first push where no
+# upstream ref exists and a diff-based check would silently inspect nothing.
+if ! bash "$TOOLKIT_SCRIPTS_DIR/check-python-locks.sh" >/dev/null 2>&1; then
+  fail "python lockfiles missing or stale. run: bash scripts/check-python-locks.sh"
+fi
+if ! bash "$TOOLKIT_SCRIPTS_DIR/check-ecosystem-locks.sh" >/dev/null 2>&1; then
+  fail "Go or Cargo lockfiles missing. run: bash scripts/check-ecosystem-locks.sh"
+fi
+
+# ── 6. container image digest pins ──
+if [ -f "$TOOLKIT_SCRIPTS_DIR/check-image-pins.sh" ]; then
+  log "checking container image pins..."
+  if ! bash "$TOOLKIT_SCRIPTS_DIR/check-image-pins.sh" >/dev/null 2>&1; then
+    fail "unpinned container images. run: bash scripts/check-image-pins.sh"
+  fi
+fi
+
+if [ "$EXIT" -ne 0 ]; then
+  echo "" >&2
+  echo "[pre-push] push blocked. fix the issues above and retry." >&2
+  exit 1
+fi
+
+log "all checks passed"

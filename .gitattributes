@@ -1,0 +1,91 @@
+# normalize every text file to LF in the repo regardless of the OS the
+# developer checked out on. without this, windows checkouts will commit CRLF
+# line endings, and any shell script committed that way breaks in linux CI
+# with `bad interpreter: /bin/bash^M` — a real and recurring footgun.
+#
+# * text=auto    auto-detect text files and normalize line endings
+# eol=lf         always LF in the working tree, regardless of git config
+# eol=crlf       windows-native scripts need CRLF to run properly
+
+* text=auto eol=lf
+
+# shell / unix tooling must be LF
+*.sh           text eol=lf
+*.bash         text eol=lf
+*.zsh          text eol=lf
+Makefile       text eol=lf
+Dockerfile     text eol=lf
+.env.example   text eol=lf
+.env.sample    text eol=lf
+.gitignore     text eol=lf
+.gitattributes text eol=lf
+
+# source code — always LF
+*.js   text eol=lf
+*.ts   text eol=lf
+*.tsx  text eol=lf
+*.jsx  text eol=lf
+*.mjs  text eol=lf
+*.cjs  text eol=lf
+*.py   text eol=lf
+*.go   text eol=lf
+*.rs   text eol=lf
+*.rb   text eol=lf
+*.java text eol=lf
+
+# config / markup — LF
+*.json       text eol=lf
+*.jsonc      text eol=lf
+*.yaml       text eol=lf
+*.yml        text eol=lf
+*.toml       text eol=lf
+*.xml        text eol=lf
+*.html       text eol=lf
+*.css        text eol=lf
+*.scss       text eol=lf
+*.md         text eol=lf
+*.sql        text eol=lf
+*.graphql    text eol=lf
+
+# windows-native must stay CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# binary files — never normalize
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.webp   binary
+*.ico    binary
+*.pdf    binary
+*.zip    binary
+*.tar.gz binary
+*.tgz    binary
+*.woff   binary
+*.woff2  binary
+*.ttf    binary
+*.otf    binary
+*.eot    binary
+*.jar    binary
+*.war    binary
+*.class  binary
+*.mp3    binary
+*.mp4    binary
+*.mov    binary
+
+# lockfiles — mark as generated so github collapses diffs
+package-lock.json linguist-generated=true
+pnpm-lock.yaml    linguist-generated=true
+yarn.lock         linguist-generated=true
+poetry.lock       linguist-generated=true
+uv.lock           linguist-generated=true
+Cargo.lock        linguist-generated=true
+composer.lock     linguist-generated=true
+Gemfile.lock      linguist-generated=true
+go.sum            linguist-generated=true
+
+# exclude from language stats and github's tree view when they bloat the repo
+docs/*       linguist-documentation=true
+**/vendor/** linguist-vendored=true

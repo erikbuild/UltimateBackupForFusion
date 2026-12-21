@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# erikbuild-toolkit-hook: commit-msg
+# ──────────────────────────────────────────────────────────────
+# Commit-msg hook — enforces .claude/rules/git-discipline.md:
+#   - prefix: one of the allowed set, lowercase imperative
+#   - subject: ≤ 72 chars, no trailing period
+#   - body: separated from subject by a blank line
+#   - no Co-Authored-By (unless project opts in via settings)
+# ──────────────────────────────────────────────────────────────
+set -euo pipefail
+
+MSG_FILE="$1"
+SUBJECT=$(head -1 "$MSG_FILE")
+SECOND_LINE=$(sed -n '2p' "$MSG_FILE")
+SUBJECT_LEN=${#SUBJECT}
+
+# Allow merge commits
+if echo "$SUBJECT" | grep -qE '^Merge '; then
+    exit 0
+fi
+
+# 1. Valid prefix + lowercase imperative shape
+VALID_PREFIXES="checkpoint|feat|fix|refactor|wip|docs|style|perf|test|infra|schema|chore"
+if ! echo "$SUBJECT" | grep -qE "^(${VALID_PREFIXES})(\([a-z0-9-]+\))?!?: [a-z]"; then
+    echo "ERROR: invalid commit message format."
+    echo ""
+    echo "  got:      $SUBJECT"
+    echo "  expected: prefix: lowercase imperative description"
+    echo ""
+    echo "  valid prefixes: ${VALID_PREFIXES//|/, }"
+    echo "  example: feat: add OAuth2 SSO login flow"
+    echo "  example: fix(postgres): resolve connection pool exhaustion"
+    exit 1
+fi
+
+# 2. Subject length ≤ 72 chars
+if [ "$SUBJECT_LEN" -gt 72 ]; then
+    echo "ERROR: commit subject is $SUBJECT_LEN chars (max 72)."
+    echo ""
+    echo "  got: $SUBJECT"
+    echo ""
+    echo "  tighten the subject; detail goes in the body after a blank line."
+    echo "  rule: .claude/rules/git-discipline.md — \"under 72 chars. no period\""
+    exit 1
+fi
+
+# 3. No trailing period on subject (it's a label, not a sentence)
+case "$SUBJECT" in
+    *.)
+        echo "ERROR: commit subject ends with a period."
+        echo "  got: $SUBJECT"
+        echo "  drop the trailing period."
+        exit 1
+        ;;
+esac
+
+# 4. If a body follows, line 2 must be blank (conventional separator — many
+#    tools, including git log --format rendering, rely on this shape).
+if [ -n "$SECOND_LINE" ]; then
+    echo "ERROR: subject and body are not separated by a blank line."
+    echo ""
+    echo "  line 1: $SUBJECT"
+    echo "  line 2: $SECOND_LINE"
+    echo ""
+    echo "  insert a blank line between the subject and the body."
+    exit 1
+fi
+
+# 5. Require Changelog: trailer on bump-worthy commits.
+#    prefixes that bump the version (feat, fix, perf, schema, infra) must
+#    include a Changelog: trailer so release tooling can track per-commit
+#    coverage. allowed values: added, changed, fixed, removed, security.
+#    skip for docs, test, chore, refactor, style, wip, checkpoint.
+BUMP_PREFIXES="feat|fix|perf|schema|infra"
+PREFIX=$(echo "$SUBJECT" | sed -n 's/^\([a-z]*\).*/\1/p')
+CHANGELOG_VALUES="added|changed|fixed|removed|security|deprecated|performance"
+if echo "$PREFIX" | grep -qE "^(${BUMP_PREFIXES})$"; then
+    if ! grep -qE "^Changelog: (${CHANGELOG_VALUES})$" "$MSG_FILE"; then
+        echo "ERROR: bump-worthy commit is missing a Changelog trailer."
+        echo ""
+        echo "  prefix '$PREFIX:' requires a Changelog trailer in the commit body."
+        echo "  add one of these at the end of your commit message:"
+        echo ""
+        echo "    Changelog: added"
+        echo "    Changelog: changed"
+        echo "    Changelog: fixed"
+        echo "    Changelog: removed"
+        echo "    Changelog: security"
+        echo "    Changelog: deprecated"
+        echo "    Changelog: performance"
+        echo ""
+        echo "  example:"
+        echo "    fix: resolve connection pool exhaustion"
+        echo ""
+        echo "    detailed explanation of the fix."
+        echo ""
+        echo "    Changelog: fixed"
+        echo ""
+        echo "  rule: the changelog-discipline skill (.claude/skills/changelog-discipline/SKILL.md)"
+        exit 1
+    fi
+fi
+
+# 6. When a Changelog: trailer is present, require docs/CHANGELOG.md to be
+#    staged. The trailer says "this change is notable"; the prose entry in
+#    CHANGELOG.md is the actual release note. Without this check, agents
+#    (and humans) add the trailer but forget the prose - leaving notable
+#    commits with no release note.
+if grep -qE "^Changelog: (${CHANGELOG_VALUES})$" "$MSG_FILE"; then
+    if ! git diff --cached --name-only | grep -q '^docs/CHANGELOG\.md$'; then
+        echo "ERROR: commit has a Changelog trailer but docs/CHANGELOG.md is not staged."
+        echo ""
+        echo "  the Changelog trailer marks this commit as notable, so it needs"
+        echo "  a matching prose entry in docs/CHANGELOG.md. add a bullet under"
+        echo "  today's date heading (## YYYY-MM-DD) in the right category"
+        echo "  (### added, ### changed, ### fixed, etc.), then stage the file."
+        echo ""
+        echo "  format: - <area>: <what changed>"
+        echo "  example: - api: add rate-limit headers to public endpoints"
+        echo ""
+        echo "  rule: .claude/skills/changelog-discipline/SKILL.md"
+        exit 1
+    fi
+fi
+
+# 7. Block Co-Authored-By unless the project opts in via
+#    .claude/settings.json ("attribution": true).
+ATTRIBUTION_ON=0
+if [ -f .claude/settings.json ] \
+   && grep -qE '"attribution"[[:space:]]*:[[:space:]]*true' .claude/settings.json; then
+    ATTRIBUTION_ON=1
+fi
+if [ "$ATTRIBUTION_ON" -eq 0 ] \
+   && grep -qE '^Co-[Aa]uthored-[Bb]y: .+' "$MSG_FILE"; then
+    echo "ERROR: Co-Authored-By trailer is not used in this project."
+    echo "  remove the Co-Authored-By line, or set \"attribution\": true"
+    echo "  in .claude/settings.json to opt in."
+    exit 1
+fi
+
+exit 0

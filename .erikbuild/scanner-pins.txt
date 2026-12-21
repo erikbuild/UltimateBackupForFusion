@@ -1,0 +1,8 @@
+# scanner pins checked by scripts/audit/check-scanner-pin-age.sh, one per line:
+#   name version released reviewed
+# released is upstream's release date. reviewed is the last day upstream releases and
+# advisories were checked for this pin; a bump is a review. dates are yyyy-mm-dd
+gitleaks 8.30.1 2026-03-21 2026-11-03
+osv-scanner 2.7.0 2026-10-12 2026-11-03
+trivy 0.76.1 2026-10-21 2026-11-03
+semgrep 1.174.0 2026-08-20 2026-11-03
