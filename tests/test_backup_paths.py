@@ -3,7 +3,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Timer
 import unittest
@@ -68,6 +70,91 @@ class BackupFiles(unittest.TestCase):
         delivery.start()
         self.addCleanup(delivery.join)
         self.assertEqual(backup_paths.wait_for_archive(self.root, stopped.is_set, timeout=2), output)
+
+    @unittest.skipIf(os.name == 'nt', 'Windows reserves these names.')
+    def test_archive_leaf_can_contain_mac_filename_characters(self):
+        for name in ('Gearbox 5:1', 'Aux', 'COM1', 'left\\right', 'aux.plate', 'X:Y table'):
+            with self.subTest(name=name):
+                self.assertEqual(backup_paths.prepare_archive_download(self.root, name), [])
+        self.assertEqual(list(self.root.iterdir()), [])
+        folders = backup_paths.prepare_archive_download(self.root, 'frame/aux.txt')
+        self.assertEqual(folders, [self.root / 'frame'])
+
+    def test_windows_archive_folders_cannot_alias_another_path(self):
+        for name in ('a /b', 'a./b', 'aux.txt/b', 'frame/C:part', 'a|b/c', 'a\\b', 'C:/x', 'NUL', 'a/b:stream'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'assembly name'):
+                backup_paths.archive_name_parts(name, windows=True)
+        self.assertEqual(backup_paths.archive_name_parts('a/b', windows=True), ['a', 'b'])
+        for name in ('W' * 161, 'Cafe\u0301', 'Long\u00a0name', 'Plate 6" wide', 'Rev A.', 'frame/Plate 6"'):
+            self.assertEqual(backup_paths.archive_name_parts(name, windows=True), name.split('/'))
+
+    def test_archive_name_cannot_redirect_the_download(self):
+        for name in ('/root', '../escape', 'a/../b', 'a/./b', 'a//b', 'a/', 'a/..',
+                     'a/.. /b', '\\root', 'a\\..\\b', 'a/\0b'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'assembly name'):
+                backup_paths.prepare_archive_download(self.root, name)
+            self.assertEqual(list(self.root.iterdir()), [])
+        with self.assertRaisesRegex(ValueError, r"'\.\.'"):
+            backup_paths.prepare_archive_download(self.root, 'frame/../left')
+        with self.assertRaisesRegex(ValueError, 'frame//left.*empty'):
+            backup_paths.prepare_archive_download(self.root, 'frame//left')
+
+    def test_archive_preparation_refuses_redirected_or_existing_directories(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        link = self.root / 'link'
+        link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(OSError, 'download directory'):
+            backup_paths.prepare_archive_download(link, 'frame/left')
+        with self.assertRaisesRegex(OSError, 'download directory'):
+            backup_paths.wait_for_archive(link, Event().is_set, timeout=0)
+        for name in ('outside/frame/left', 'link/frame/left'):
+            with self.subTest(name=name), self.assertRaises(FileExistsError):
+                backup_paths.prepare_archive_download(self.root, name)
+        self.assertEqual(list(outside.iterdir()), [])
+
+    @unittest.skipUnless(os.name == 'nt', 'Directory junctions are Windows-specific.')
+    def test_archive_wait_rejects_a_windows_junction(self):
+        (self.root / 'outside').mkdir()
+        subprocess.run(['cmd.exe', '/d', '/c', 'mklink', '/J', 'link', 'outside'],
+                       cwd=self.root, check=True, capture_output=True)
+        with self.assertRaisesRegex(OSError, 'download directory'):
+            backup_paths.wait_for_archive(self.root / 'link', Event().is_set, timeout=0)
+
+    @unittest.skipIf(os.name == 'nt', 'Windows manages folder permissions separately.')
+    def test_archive_preparation_keeps_folders_private(self):
+        previous = os.umask(0)
+        self.addCleanup(os.umask, previous)
+        folders = backup_paths.prepare_archive_download(self.root, 'frame/left/top')
+        self.assertEqual([p.stat().st_mode & 0o777 for p in folders], [0o700, 0o700])
+
+    def test_archive_wait_rechecks_parent_folders_and_ignores_unrelated_folders(self):
+        folders = backup_paths.prepare_archive_download(self.root, 'a/b/c')
+        other = self.root / 'other'
+        other.mkdir()
+        (other / 'part.f3d').touch()
+        with self.assertRaises(backup_paths.DownloadTimeout):
+            backup_paths.wait_for_archive(self.root, Event().is_set, timeout=0, folders=folders)
+        (self.root / 'a').rename(other / 'a')
+        (self.root / 'a').symlink_to(other / 'a', target_is_directory=True)
+        with self.assertRaisesRegex(OSError, 'download directory'):
+            backup_paths.wait_for_archive(self.root, Event().is_set, timeout=0, folders=folders)
+
+    def test_archive_delivery_may_be_flat_but_must_be_unambiguous(self):
+        folders = backup_paths.prepare_archive_download(self.root, 'a.f3d/b.f3z/c')
+        output = self.root / 'flat.f3z'
+        with ZipFile(output, 'w') as archive:
+            archive.writestr('Manifest.json', b'{}')
+            archive.writestr('DesignDescription.json', b'{}')
+        self.assertEqual(backup_paths.wait_for_archive(
+            self.root, Event().is_set, timeout=0, folders=folders), output)
+        nested = self.root / 'a.f3d' / 'b.f3z' / 'c.f3z'
+        nested.touch()
+        with self.assertRaisesRegex(OSError, 'multiple'):
+            backup_paths.wait_for_archive(self.root, Event().is_set, timeout=0, folders=folders)
+        nested.rename(nested.with_suffix('.f3d'))
+        with self.assertRaisesRegex(OSError, 'standalone'):
+            backup_paths.wait_for_archive(self.root, Event().is_set, timeout=0, folders=folders)
 
     def test_an_embedded_design_does_not_finish_an_assembly_download(self):
         design = BytesIO()

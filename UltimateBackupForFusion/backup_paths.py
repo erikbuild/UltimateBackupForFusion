@@ -16,6 +16,7 @@ import zlib
 # Leave room for the export timestamp, extension and collision suffix.
 NAME_BYTES = 160
 STAGING_PREFIX = '.fusion-export-'
+WINDOWS_INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 WINDOWS_DEVICE = re.compile(r'CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]', re.IGNORECASE)
 
 
@@ -45,7 +46,7 @@ def _fit_name(name: str, byte_limit: int) -> str:
 def unique_name(name: str, used: set[str]) -> str:
     """Reserve one filename component among siblings on case-insensitive volumes."""
     name = unicodedata.normalize('NFC', name)
-    name = _fit_name(re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name), NAME_BYTES)
+    name = _fit_name(WINDOWS_INVALID.sub('_', name), NAME_BYTES)
     if WINDOWS_DEVICE.fullmatch(name.partition('.')[0].rstrip()):
         name = '_' + name
 
@@ -83,6 +84,50 @@ def archive_command(directory):
     return f'data.fileExport f3z "{directory}"'
 
 
+def check_download_directory(path):
+    info = path.lstat()
+    redirected = getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if redirected or not stat.S_ISDIR(info.st_mode):
+        raise OSError('Expected a private download directory.')
+
+
+def archive_name_parts(design_name, *, windows):
+    """Reject redirects even if Fusion interprets a backslash as a separator."""
+    parts = design_name.split('/')
+    for part in re.split(r'[/\\]', design_name):
+        if not part.rstrip(' .') or re.search(r'[\x00-\x1f]', part):
+            issue = repr(part) if part else 'empty path component'
+            raise ValueError(f'Unsafe assembly name {design_name!r} ({issue}). Choose a simple export name.')
+    if windows:
+        for part in parts:
+            if '\\' in part or ':' in part or WINDOWS_DEVICE.fullmatch(part.partition('.')[0].rstrip()):
+                raise ValueError(f'Unsafe Windows assembly name {design_name!r}. Choose a simple export name.')
+        for folder in parts[:-1]:
+            if WINDOWS_INVALID.search(folder) or folder.endswith((' ', '.')):
+                raise ValueError(f'Invalid Windows folder {folder!r} in assembly name. Choose a simple export name.')
+    return parts
+
+
+def prepare_archive_download(directory, design_name):
+    """Fusion treats slashes in the saved name as folders but does not create them."""
+    parts = archive_name_parts(design_name, windows=os.name == 'nt')
+    parent = Path(directory)
+    check_download_directory(parent)
+    folders = []
+    for part in parts[:-1]:
+        parent = parent / part
+        parent.mkdir(mode=0o700)
+        folders.append(parent)
+    return folders
+
+
+def download_archive(directory, design_name, request, cancelled, timeout=300):
+    """Prepare the delivery path before Fusion can write the requested file."""
+    folders = prepare_archive_download(directory, design_name)
+    request(archive_command(directory))
+    return wait_for_archive(directory, cancelled, timeout, folders=folders)
+
+
 class ArchiveCancelled(InterruptedError):
     """The user stopped an assembly export in Fusion."""
 
@@ -91,13 +136,16 @@ class DownloadTimeout(TimeoutError):
     """An Autodesk export may still be running after its download deadline."""
 
 
-def wait_for_archive(directory, cancelled, timeout=300):
+def wait_for_archive(directory, cancelled, timeout=300, *, folders=()):
     """Wait for Fusion to finish writing the ZIP directory before verification."""
     deadline = time.monotonic() + timeout
     while True:
         if cancelled():
             raise ArchiveCancelled('Cancelled while waiting for F3Z.')
-        files = list(Path(directory).iterdir())
+        files = []
+        for folder in (Path(directory), *folders):
+            check_download_directory(folder)
+            files.extend(path for path in folder.iterdir() if path not in folders)
         candidates = [path for path in files if path.suffix.lower() == '.f3z']
         if len(candidates) > 1:
             raise OSError('Fusion returned multiple F3Z archives.')

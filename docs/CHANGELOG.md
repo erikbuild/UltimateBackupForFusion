@@ -1,5 +1,10 @@
 # changelog
 
+## 2026-12-22
+
+### fixed
+- backup: F3Z exports can finish when Fusion treats a slash in the assembly name as a folder separator. The backup filename still uses an underscore.
+
 ## 2026-12-21
 
 ### added

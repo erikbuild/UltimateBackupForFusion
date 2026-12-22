@@ -9,10 +9,10 @@ import stat
 import time
 
 if __package__:
-    from .backup_paths import check_command_path, DownloadTimeout
+    from .backup_paths import check_command_path, check_download_directory, DownloadTimeout
     from .export_formats import FORMATS, output_path
 else:
-    from backup_paths import check_command_path, DownloadTimeout
+    from backup_paths import check_command_path, check_download_directory, DownloadTimeout
     from export_formats import FORMATS, output_path
 
 
@@ -33,8 +33,7 @@ def command(format_id, directory, lineage_id):
 
 def _download(directory, extensions):
     """Describe the only nonempty file once temporary downloads are gone."""
-    if not stat.S_ISDIR(directory.lstat().st_mode):
-        raise OSError('Expected a private download directory.')
+    check_download_directory(directory)
     candidate = None
     pending = False
     for path in directory.iterdir():

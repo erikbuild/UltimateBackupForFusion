@@ -63,7 +63,9 @@ import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/Ultima
 
 The sample check removes one STEP file from a temporary run before writing a results report. Resume must restore it, preserve the F3D and other STEP file, and open no documents on a second pass. After two interrupted openings, Resume must defer the missing STEP for one pass, then restore it on the next attempt. Two more attempts must report a same-size edit as a conflict and leave the edited file untouched.
 
-To test linked backups, open a saved assembly without unsaved edits and run this in the Python console. The test requests a real cloud export, verifies its links and checks that resume preserves a changed F3Z while restoring a missing STEP file. It leaves the assembly open.
+To test linked backups, open a saved assembly without unsaved edits and run this in the Python console. The test requests a real cloud export, verifies its filename and links and checks that resume preserves a changed F3Z while restoring a missing STEP file. It leaves the assembly open.
+
+For nested delivery, use `check_linked_design(dataFile, require_slash=True)` with a name like `frame/left`. The check rejects a sample without a slash before it requests an export.
 
 ```python
 import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)

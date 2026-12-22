@@ -583,10 +583,12 @@ def saved_links(app, sample):
         return links
 
 
-def check_linked_design(sample, require_nested=False):
+def check_linked_design(sample, require_nested=False, require_slash=False):
     """Back up one saved assembly and exercise a blocked archive destination."""
     check = TestCase()
     check.assertTrue(sample.hasChildReferences)
+    if require_slash:
+        check.assertIn('/', sample.name)
     app = application()
     progress = app.userInterface.createProgressDialog()
     with backup_command() as entry, tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -615,6 +617,8 @@ def check_linked_design(sample, require_nested=False):
         outcome, = report['exports']
         check.assertEqual(outcome['version_id'], sample.versionId)
         archive, = Path(directory).rglob('*.f3z')
+        if require_slash:
+            check.assertEqual(archive.name, f"{sample.name.replace('/', '_')}_{STAMP}.f3z")
         base = archive.with_suffix('')
         check_files(base, ['f3z', 'step'], outcome['formats'])
         check.assertFalse(list(Path(directory).rglob('*.f3d')))

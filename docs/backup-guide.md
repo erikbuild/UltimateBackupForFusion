@@ -29,6 +29,8 @@ The add-in checks each file before publishing it. These checks identify the form
 
 The add-in chooses F3D for standalone designs and F3Z for linked assemblies. Keep Fusion online and leave the active tab alone during the request. Autodesk packages each F3Z in the cloud and may send a download-ready email for each assembly.
 
+An assembly named `frame/left` appears as `frame_left` in the backup. If the name contains empty or dot-only path segments, use **File > Export** and choose a simple filename. On Windows, also use manual export for device names, colons, backslashes or invalid folder names.
+
 Formats labeled **cloud** require Autodesk's online converters and the latest saved version. Availability depends on the Fusion license and the design. The add-in requests one conversion at a time. If a download times out after five minutes, local exports continue. The results report identifies the timed-out file and any remaining online exports, including F3Z, that were deferred. Check **Job Status** before [resuming](#resume-a-run).
 
 ### translator settings

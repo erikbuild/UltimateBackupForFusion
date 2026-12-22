@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
+from UltimateBackupForFusion import backup_paths
 from UltimateBackupForFusion.assembly_archive import verify_archive
 
 
@@ -54,6 +55,20 @@ class AssemblyArchive(unittest.TestCase):
     def write_archive(self):
         self.files['DesignDescription.json'] = json.dumps({'designDescription': self.description})
         self.path.write_bytes(archive_bytes(self.files))
+
+    def test_slash_in_saved_name_delivers_a_nested_archive(self):
+        root = self.path.parent
+        self.path = root / 'frame' / 'left.f3z'
+        requests = []
+
+        def deliver(command):
+            requests.append(command)
+            self.write_archive()
+
+        archive = backup_paths.download_archive(root, 'frame/left', deliver, lambda: False, timeout=0)
+        self.assertEqual(requests, [f'data.fileExport f3z "{root}"'])
+        self.assertEqual(archive, self.path)
+        self.assertEqual(verify_archive(archive, ROOT, REFERENCES), self.path.stat().st_size)
 
     def test_valid_nested_assembly_with_unlinked_files_returns_size(self):
         self.objects.append(design(5, LEAF + '0', 'spare.f3d', []))

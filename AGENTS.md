@@ -162,6 +162,11 @@ decisions.
 
 <!-- add entries below -->
 
+- 2026-12-22 - Fusion 2707.1.38 on macOS marked an F3Z job complete
+  without delivering a file for a name containing a slash. Creating the
+  parent in private staging before the request yielded a nested archive
+  in 18 seconds. The selected version and all three saved links matched.
+
 - 2026-12-21 - Three Fusion 2707.1.38 assembly packages contained five
   references marked `zip` with matching `.zip.f3d` download names. Each
   had both design markers at the ZIP root. All 20 saved links matched the

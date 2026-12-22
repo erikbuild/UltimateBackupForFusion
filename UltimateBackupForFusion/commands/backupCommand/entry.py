@@ -800,16 +800,18 @@ def export_assembly(doc, version_id, temporary, progress):
     def cancelled():
         return check_cancelled(progress)
 
+    def request(command):
+        response = app.executeTextCommand(command)
+        if response.strip().lower() != 'success':
+            raise RuntimeError(f'Fusion could not start the F3Z download: {response}')
+
     with tempfile.TemporaryDirectory(prefix='UltimateBackupForFusion-') as directory:
         progress.message = f'Waiting for Fusion to package {doc.name} as F3Z...'
         if cancelled():
             raise backup_paths.ArchiveCancelled('Cancelled before requesting F3Z.')
         if app.activeDocument != doc or doc.isModified or doc.dataFile.versionId != version_id:
             raise ValueError('The active assembly or its saved version changed.')
-        response = app.executeTextCommand(backup_paths.archive_command(directory))
-        if response.strip().lower() != 'success':
-            raise RuntimeError(f'Fusion could not start the F3Z download: {response}')
-        archive = backup_paths.wait_for_archive(directory, cancelled)
+        archive = backup_paths.download_archive(directory, doc.dataFile.name, request, cancelled)
         progress.message = f'Verifying F3Z for {doc.name}...'
         shutil.copyfile(archive, temporary)
     size = assembly_archive.verify_archive(temporary, version_id, references)
