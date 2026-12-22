@@ -1,5 +1,6 @@
 # ABOUTME: Exercises interrupted backups and repeated resume attempts on disk.
 # ABOUTME: Checks that inventory identity and output contents survive a process exit.
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -121,7 +122,8 @@ class RunRecovery(unittest.TestCase):
         resumed = self.resume()
         pending, saved = resumed.remaining(1, first)
         self.assertEqual(pending, ['fusion'])
-        self.assertEqual(saved['step242'], dict(success=True, bytes=10, path=str(path), reused=True))
+        self.assertEqual(saved['step242'], dict(success=True, bytes=10, path=str(path), reused=True,
+                                                files={path.name: hashlib.sha256(b'one export').hexdigest()}))
         self.assertEqual(resumed.remaining(2, second), (['fusion', 'step242'], {}))
 
         path.write_bytes(b'same size!')

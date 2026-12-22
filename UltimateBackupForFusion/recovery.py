@@ -2,18 +2,21 @@
 # ABOUTME: Restores checkpoints for the same hub without trusting stored output paths.
 # SPDX-License-Identifier: GPL-3.0-or-later
 from collections import Counter
+from functools import cached_property
 import hashlib
 from itertools import count
 import json
 import os
 from pathlib import Path
 import re
+import stat
 
 from . import backup, backup_paths, export_formats
 
 
 INVALID_INVENTORY = 'Invalid backup inventory. Start a fresh backup.'
 INVALID_RESULTS = 'Unexpected results file. Move it aside before resuming.'
+INVALID_INDEX = 'Unexpected backup index. Move it aside before resuming.'
 
 
 class CheckpointError(OSError):
@@ -21,7 +24,12 @@ class CheckpointError(OSError):
 
 
 def _regular(path):
-    return not path.is_symlink() and path.is_file()
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    redirected = getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISREG(info.st_mode) and not redirected
 
 
 def _report(data, message):
@@ -34,22 +42,41 @@ def _report(data, message):
     return report
 
 
-def _checksum(path):
+def _file_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def checksum(path, archives=None):
+    """Read a shared F3Z once per pass while its file identity and metadata agree."""
     if not _regular(path):
         raise OSError('Missing or unsafe export file.')
-    digest = hashlib.sha256()
     with path.open('rb') as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
+        info = os.fstat(stream.fileno())
+        if not info.st_size:
+            raise OSError('Empty export file.')
+        version = _file_version(info)
+        cached = archives.get(path) if archives else None
+        if cached and cached[0] == version:
+            value = cached[1]
+        else:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+            value = digest.hexdigest()
+        if _file_version(path.lstat()) != version:
+            raise OSError('The export changed during verification.')
+        if archives is not None and path.suffix == '.f3z' and info.st_ino:
+            archives[path] = version, value
+    return value
 
 
-def _contents(name, path):
+def contents(name, path, archives=None):
     if name == 'obj':
-        if path.parent.is_symlink() or not _regular(path):
+        backup_paths.check_directory(path.parent, 'mesh directory')
+        if not _regular(path):
             raise OSError('Missing or unsafe mesh directory.')
-        return {item.name: _checksum(item) for item in path.parent.iterdir() if item.name != '.DS_Store'}
-    return {path.name: _checksum(path)}
+        return {item.name: checksum(item) for item in path.parent.iterdir() if item.name != '.DS_Store'}
+    return {path.name: checksum(path, archives)}
 
 
 def _choices(base, selection):
@@ -59,6 +86,26 @@ def _choices(base, selection):
     if selection == 'ipt':
         options.append(('ipt', export_formats.output_path(base, 'ipt', package=True)))
     return options
+
+
+def published_export(base, selection, recorded, archives=None):
+    """Identify a verified output or a conflict at its inventory destination."""
+    present = [(name, path) for name, path in _choices(base, selection)
+               if os.path.lexists(path.parent if name == 'obj' else path)]
+    if not present:
+        return None
+    name, path = present[0]
+    if recorded and len(present) > 1:
+        name, path = next(pair for pair in present if pair[0] == recorded['format'])
+    try:
+        if (len(present) != 1 or not recorded or recorded['format'] != name
+                or recorded['files'] != contents(name, path, archives)):
+            raise ValueError('Output changed or has no matching checkpoint.')
+        outcome = dict(success=True, bytes=path.stat().st_size, reused=True, files=recorded['files'])
+    except (OSError, ValueError) as error:
+        location = f'the folder "{path.parent.name}"' if name == 'obj' else 'it'
+        outcome = backup.format_failure(name, f'{error} Move {location} aside and resume.')
+    return name, {**outcome, 'path': str(path)}
 
 
 class RunProgress:
@@ -103,6 +150,26 @@ class RunProgress:
         self.deferred_designs = 0
         self.checked_folders = set()
         self.staging_folders = []
+        self.history_error = ''
+
+    @cached_property
+    def history(self):
+        if self.analysis.get('changed_only') is True:
+            from .history import History
+            history = History(self)
+            self.history_error = history.baseline.error
+            return history
+        return None
+
+    def export_prompt(self, pending):
+        """Explain missing history only when an export is about to start."""
+        if not pending or self.history is None:
+            return ''
+        if self.history_error:
+            return self.history_error
+        if not self.history and not self.exports:
+            return 'No backup history was found for this hub in the selected directory.'
+        return ''
 
     @classmethod
     def start(cls, directory, timestamp):
@@ -148,6 +215,8 @@ class RunProgress:
         noun = 'file' if count == 1 else 'files'
         labels = ', '.join(export_formats.FORMATS[name].label for name in self.formats)
         text = f'Found {count} {noun}. Click Back up to check copies and retry missing exports for {labels}.'
+        if self.analysis.get('changed_only') is True:
+            text += ' Backup only if changed is on. Keep earlier backup folders together in the backup directory.'
         if self.interruptions:
             index, attempts = self.interruptions.most_common(1)[0]
             item = f'Item {index} ({self.targets[index - 1]["name"]})'
@@ -178,16 +247,30 @@ class RunProgress:
             self.exports[index, selection] = row
 
     def preserve_results(self):
-        """Set the prior report aside before recording a resumed attempt."""
+        """Validate both reports before moving either one aside for Resume."""
         stamp = self.analysis['timestamp']
-        path = self.directory / f'backup_results_{stamp}.json'
-        if not os.path.lexists(path):
-            return
-        if not _regular(path) or _report(path.read_bytes(), INVALID_RESULTS).get('timestamp') != stamp:
-            raise ValueError(INVALID_RESULTS)
+        paths = []
+        for phase, error in (('results', INVALID_RESULTS), ('index', INVALID_INDEX)):
+            path = self.directory / f'backup_{phase}_{stamp}.json'
+            if not os.path.lexists(path):
+                continue
+            if not _regular(path):
+                raise ValueError(error)
+            report = _report(path.read_bytes(), error)
+            if report.get('timestamp') != stamp:
+                raise ValueError(error)
+            if phase == 'index' and (report.get('hub_id') != self.analysis['hub_id']
+                                     or report.get('selected_formats') != self.formats):
+                raise ValueError(error)
+            prefix = 'previous_index' if phase == 'index' else 'previous'
+            paths.append((path, f'backup_{prefix}_{stamp}'))
+        for path, prefix in paths:
+            self._preserve(path, prefix)
+
+    def _preserve(self, path, prefix):
         for number in count(1):
             try:
-                backup_paths.publish_export(path, self.directory / f'backup_previous_{stamp}_{number}.json')
+                backup_paths.publish_export(path, self.directory / f'{prefix}_{number}.json')
             except FileExistsError:
                 continue
             if os.name != 'nt':
@@ -197,10 +280,11 @@ class RunProgress:
     def verified(self, index, target, name, path):
         """Checkpoint verified staging bytes, including every mesh companion."""
         try:
-            files = _contents(name, path)
+            files = contents(name, path)
         except OSError as error:
             raise CheckpointError(f'Cannot check the staged {name} export: {error}') from error
-        self.record(index, target, 'verified', format=name, files=files)
+        row = self.record(index, target, 'verified', format=name, files=files)
+        self._read_record(row)
 
     def finish(self, index, target, outcome):
         """Record whether this visit left work deferred until the pass finishes."""
@@ -210,7 +294,7 @@ class RunProgress:
         self.deferred_designs += deferred
 
     def remaining(self, index, target):
-        """Return absent choices and the outcomes of all occupied destinations."""
+        """Resolve current outputs and deferrals before checking other backups."""
         base = target['base_path']
         parent = Path(base).parent
         if not parent.is_relative_to(self.directory) or parent.resolve() != self.root / parent.relative_to(self.directory):
@@ -224,31 +308,20 @@ class RunProgress:
         pending = []
         outcomes = {}
         for selection in self.formats:
-            present = [(name, path) for name, path in _choices(base, selection)
-                       if os.path.lexists(path.parent if name == 'obj' else path)]
-            if not present:
-                pending.append(selection)
-                continue
-            recorded = self.exports.get((index, selection))
-            name, path = present[0]
-            if recorded and len(present) > 1:
-                name, path = next(pair for pair in present if pair[0] == recorded['format'])
-            try:
-                if (len(present) != 1 or not recorded or recorded['format'] != name
-                        or recorded['files'] != _contents(name, path)):
-                    raise ValueError('Output changed or has no matching checkpoint.')
-                outcome = dict(success=True, bytes=path.stat().st_size, reused=True)
-            except (OSError, ValueError) as error:
-                location = f'the folder "{path.parent.name}"' if name == 'obj' else 'it'
-                outcome = backup.format_failure(name, f'{error} Move {location} aside and resume.')
-            outcomes[name] = {**outcome, 'path': str(path)}
-        if self.interruptions[index] >= 2:
-            for name in pending:
-                outcomes[name] = {
+            result = published_export(base, selection, self.exports.get((index, selection)))
+            if not result and self.interruptions[index] >= 2:
+                outcomes[selection] = {
                     'success': False, 'deferred': True,
                     'error': 'Two attempts were interrupted here. Check this design in Fusion, then resume again.'
                 }
-            pending = []
+                continue
+            if not result and self.history:
+                result = self.history.find(target, selection)
+            if result:
+                name, outcome = result
+                outcomes[name] = outcome
+            else:
+                pending.append(selection)
         return pending, outcomes
 
     def _write(self, stream, row):
@@ -270,6 +343,8 @@ class RunProgress:
                 stream.seek(self.offset)
                 if self.offset < info.st_size:
                     stream.truncate()
-                self._write(stream, dict(index=index, version_id=target['version_id'], event=event, **fields))
+                row = dict(index=index, version_id=target['version_id'], event=event, **fields)
+                self._write(stream, row)
+                return row
         except OSError as error:
             raise CheckpointError(f'Cannot save backup progress: {error}') from error

@@ -36,6 +36,9 @@ UltimateBackupForFusion/
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
 ├── backup.py                      # Selection and results
 ├── recovery.py                    # Progress log and export checksums
+├── history.py                     # Verified exports from other runs
+├── baseline.py                    # Imported backup records
+├── backup_index.py                # Per-format recovery paths
 ├── backup_paths.py                # Portable filenames and export integrity
 ├── export_formats.py              # Format choices and output suffixes
 ├── export_checks.py               # Protocol, header and archive validation
@@ -94,6 +97,7 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
 
 3. **Export Phase** (`perform_backup()` or `resume_backup()`, then `export_inventory()`):
    - Starts a progress log for a finished scan. Resume checks the hub and inventory and uses the same export loop. Reuse requires matching contents for the exact target and format.
+   - With **Backup only if changed**, checks missing choices against earlier copies in the same parent directory before opening Fusion documents. The index records direct paths and required folders.
    - Resolves the inventoried version and checks for open documents and unsaved edits
    - Maps the Fusion archive selection to F3D for standalone designs and F3Z for linked assemblies
    - Selects AP242 and AP214 explicitly and checks the exported schema before publishing either STEP file

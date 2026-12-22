@@ -9,7 +9,8 @@ import platform
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from ... import assembly_archive, backup, backup_paths, cloud_export, config, events, export_checks, export_formats, recovery
+from ... import assembly_archive, backup, backup_index, backup_paths, cloud_export, config, events
+from ... import export_checks, export_formats, recovery
 
 app = adsk.core.Application.get()
 ui = app.userInterface
@@ -22,6 +23,8 @@ BACKUP_EVENT = f'{CMD_ID}_export'
 SCOPES = ('all_projects', 'single_project', 'folder', 'resume')
 RESUME_HINT = ('Choose your own dated backup folder. Resume uses the saved versions and formats. '
                'Check Job Status first if a cloud export was interrupted.')
+HISTORY_HINT = ('Choose the same backup directory. Keep earlier folders together. '
+                'The index points to verified copies in those folders.')
 FORMATS = export_formats.FORMATS
 CMD_Description = 'Back up saved Fusion projects or folders to your computer.'
 
@@ -95,7 +98,7 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
         ui.messageBox('The previous backup did not start. Select the scope and destination again.', ADDIN_TITLE)
 
     # Set dialog size for better visibility
-    args.command.setDialogInitialSize(480, 480)
+    args.command.setDialogInitialSize(480, 540)
     args.command.okButtonText = 'Back up'
     global selected_folder_id, output_directory
     selected_folder_id = None
@@ -168,6 +171,12 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
     output_group = inputs.addGroupCommandInput('output_group', 'Output Settings')
     output_group.isExpanded = True
     output_group_inputs = output_group.children
+    changed = output_group_inputs.addBoolValueInput('changed_only', 'Backup only if changed', True, '', False)
+    changed.isFullWidth = True
+    changed.tooltip = 'Reuse matching saved versions after checking each export. Missing formats are exported.'
+    history_hint = output_group_inputs.addTextBoxCommandInput('history_hint', '', HISTORY_HINT, 3, True)
+    history_hint.isFullWidth = True
+    history_hint.isVisible = False
 
     output_group_inputs.addTextBoxCommandInput(
         'output_text',
@@ -225,6 +234,11 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
     inputs = args.inputs
     events.log(f'{CMD_NAME} Input Changed: {changed_input.id}')
 
+    if changed_input.id == 'changed_only':
+        inputs = changed_input.parentCommand.commandInputs
+        inputs.itemById('history_hint').isVisible = changed_input.isVisible and changed_input.value
+        return
+
     if changed_input.id.startswith('format_'):
         inputs = changed_input.parentCommand.commandInputs
         options = inputs.itemById('more_formats').children
@@ -247,6 +261,9 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
             inputs.itemById('resume_hint').numRows = 3
             inputs.itemById('output_text').text = 'Choose the dated run folder' if resuming else 'No directory selected'
         inputs.itemById('resume_hint').isVisible = resuming
+        changed = inputs.itemById('changed_only')
+        changed.isVisible = not resuming
+        inputs.itemById('history_hint').isVisible = not resuming and changed.value
         inputs.itemById('format_group').isVisible = not resuming
         inputs.itemById('more_formats').isVisible = not resuming
         inputs.itemById('more_selected').isVisible = not resuming and any(
@@ -320,7 +337,8 @@ def command_settings(inputs):
         return None
     return {
         'scope': scope, 'selected_project': project_id, 'selected_folder': folder_id,
-        'output_dir': output_directory, 'formats': formats
+        'output_dir': output_directory, 'formats': formats,
+        'changed_only': scope != 'resume' and inputs.itemById('changed_only').value
     }
 
 
@@ -407,13 +425,16 @@ def execute_backup(backup_settings):
         }[results['status']]
         msg = (f'{title}\n\n'
                f'Files analyzed: {results["total_files"]}\n'
-               f'Fully exported: {results["total_successful"]}\n'
-               f'Partially exported: {results["total_partial"]}\n'
+               f'Fully backed up: {results["total_successful"]}\n'
+               f'Partially backed up: {results["total_partial"]}\n'
                f'Skipped: {results["total_skipped"]}\n'
                f'Failed: {results["total_failed"]}\n'
                f'Unprocessed: {results["total_unprocessed"]}\n')
         if results['total_f3z']:
             msg += f'Verified F3Z archives: {results["total_f3z"]}\n'
+        if results['total_embedded']:
+            msg += f'Designs inside parent F3Z archives: {results["total_embedded"]}\n'
+        msg += backup.format_summary(results)
         if results['total_requires_f3z']:
             msg += (f'\nF3Z archives still needed: {results["total_requires_f3z"]}\n'
                     'Check the results report, then resume or use File > Export in Fusion.\n')
@@ -592,12 +613,7 @@ def analyze_folder(folder, progressDialog, errors):
 
 def create_pre_export_report(analysis_data, settings):
     """Record the inventory before opening any documents."""
-    report_data = {
-        **analysis_data,
-        'scope': settings['scope'],
-        'hub_id': settings['hub_id'],
-        'selected_formats': settings['formats']
-    }
+    report_data = backup.inventory_report(analysis_data, settings)
     report_path = backup.write_report(settings['directory'], 'analysis', settings['timestamp'], report_data)
     events.log(f'Pre-export report created: {report_path}')
     return report_path
@@ -628,6 +644,7 @@ def export_inventory(run, progressDialog):
     errors = []
     total = len(run.targets)
     conflicts = 0
+    declined = confirmed = False
     original = app.activeDocument
     try:
         # Export files from all folders
@@ -635,14 +652,27 @@ def export_inventory(run, progressDialog):
             # Check if user cancelled
             if check_cancelled(progressDialog):
                 break
-            if app.data.activeHub.id != run.analysis['hub_id']:
-                raise ValueError('The active hub changed. Switch back to the original hub and resume.')
 
             # Update progress dialog
             progressDialog.message = f'Processing: {target["name"]} ({current}/{total})'
             remaining, prior = [], {}
             if target['extension'] == 'f3d':
                 remaining, prior = run.remaining(current, target)
+                if check_cancelled(progressDialog):
+                    break
+                prompt = '' if confirmed else run.export_prompt(remaining)
+                if prompt:
+                    answer = ui.messageBox(
+                        prompt + '\n\nExport all missing files for this selection? This may start cloud conversions.',
+                        ADDIN_TITLE, adsk.core.MessageBoxButtonTypes.YesNoButtonType,
+                        adsk.core.MessageBoxIconTypes.QuestionIconType
+                    )
+                    if answer != adsk.core.DialogResults.DialogYes:
+                        declined = True
+                        break
+                    confirmed = True
+                if app.data.activeHub.id != run.analysis['hub_id']:
+                    raise ValueError('The active hub changed. Switch back to the original hub and resume.')
                 conflicts += sum(not item['success'] and not item.get('deferred') for item in prior.values())
                 if remaining:
                     run.record(current, target, 'opening', formats=remaining)
@@ -672,11 +702,19 @@ def export_inventory(run, progressDialog):
 
     results = backup.report_results(
         run.analysis['timestamp'], total, exports,
-        progressDialog.wasCancelled, errors, scan_errors=run.analysis['errors']
+        declined or progressDialog.wasCancelled, errors, scan_errors=run.analysis['errors']
     )
     results['conflicts'] = conflicts
     results['deferred_designs'] = run.deferred_designs
     results['staging_folders'] = run.staging_folders
+
+    def verification_progress(index, count):
+        progressDialog.message = f'Verifying backup files for the index ({index}/{count})'
+        progressDialog.progressValue = int(index * 100 / count)
+        adsk.doEvents()
+        return results['status'] == 'cancelled' or not progressDialog.wasCancelled
+
+    backup_index.write(run, results, verification_progress)
     return results
 
 

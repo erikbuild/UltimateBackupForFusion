@@ -3,9 +3,11 @@
 ## 2026-12-22
 
 ### added
+- backup: check **Backup only if changed** to export missing formats and changed saved versions. Each dated folder includes an index of verified copies. Keep the earlier folders listed in that index.
 - backup: the optional catch-up importer verifies a saved inventory, source manifest and export bytes before recording an independent comparison baseline.
 
 ### fixed
+- backup: Run Backup warns before exporting when it cannot verify an imported baseline. Resume skips the full export prompt when all files are present. You can cancel the final file check and resume it later.
 - backup: F3Z exports can finish when Fusion treats a slash in the assembly name as a folder separator. The backup filename still uses an underscore.
 
 ## 2026-12-21

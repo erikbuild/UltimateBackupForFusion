@@ -123,6 +123,12 @@ def check_format_dialog(inputs, additional=()):
     more = inputs.itemById('more_formats')
     check.assertTrue(primary.isExpanded)
     check.assertFalse(more.isExpanded)
+    option = inputs.itemById('changed_only')
+    check.assertIsNotNone(option)
+    check.assertEqual(option.name, 'Backup only if changed')
+    check.assertTrue(option.isVisible)
+    check.assertFalse(option.value)
+    check.assertFalse(inputs.itemById('history_hint').isVisible)
     check.assertEqual([(i.id, i.value) for i in primary.children],
                       [('format_fusion', True), ('format_step242', True), ('format_step', False)])
     check.assertEqual(more.children.count, 12)
@@ -143,6 +149,8 @@ def check_resume_dialog(inputs):
     check.assertEqual(scope.selectedItem.name, 'Resume interrupted backup')
     check.assertEqual(scope.parentCommand.okButtonText, 'Back up')
     check.assertTrue(inputs.itemById('resume_hint').isVisible)
+    check.assertFalse(inputs.itemById('changed_only').isVisible)
+    check.assertFalse(inputs.itemById('history_hint').isVisible)
     for name in ('format_group', 'more_formats', 'more_selected', 'project_dropdown', 'folder_text', 'folder_button'):
         check.assertFalse(inputs.itemById(name).isVisible, name)
     for name in ('output_group', 'output_text', 'output_button'):
@@ -398,6 +406,76 @@ def check_resume(app, entry, inventory, settings, progress):
             for name, expected in retained.items():
                 check.assertTrue(formats[name]['success'], formats)
                 check.assertEqual(snapshot(name), expected, name)
+
+
+def check_changed_only():
+    """Back up one Autodesk sample, reuse both exports, then replace a missing STEP."""
+    import adsk.core
+
+    check = TestCase()
+    app = application()
+    original = app.activeDocument
+    documents = list(app.documents)
+    opened = []
+
+    class Opened(adsk.core.DocumentEventHandler):
+        def notify(self, args):
+            opened.append(args.document.name)
+
+    with backup_command() as entry, tempfile.TemporaryDirectory() as destination, ExitStack() as stack:
+        sample = app.data.findFileById('urn:adsk.wipprod:fs.file:vf.KoBHzV4mTOiNvFStiBwpzA?version=1')
+        check.assertIsNotNone(sample, 'Autodesk sample is unavailable')
+        settings = dict(scope='folder', selected_folder=sample.parentFolder.id, hub_id=app.data.activeHub.id,
+                        formats=['fusion', 'step242'])
+        progress = app.userInterface.createProgressDialog()
+        progress.show('Checking changed-only backups', 'Reading sample', 0, 100)
+        stack.callback(progress.hide)
+        handler = Opened()
+        check.assertTrue(app.documentOpened.add(handler))
+        stack.callback(app.documentOpened.remove, handler)
+
+        def run(stamp, changed_only, counts):
+            directory = Path(destination) / stamp
+            directory.mkdir()
+            choice = dict(settings, timestamp=stamp, directory=str(directory), changed_only=changed_only)
+            inventory = entry.analyze_backup_scope(entry.selected_roots(choice), stamp, progress)
+            check.assertEqual(inventory['errors'], [])
+            select_sample(inventory, sample)
+            opened.clear()
+            entry.create_pre_export_report(inventory, choice)
+            results = entry.perform_backup(inventory, choice, progress)
+            entry.create_post_export_report(results, choice)
+            check.assertEqual(results['status'], 'complete', results)
+            check.assertEqual((results['total_written'], results['total_reused']), counts)
+            check.assertEqual(results['total_outstanding'], 0)
+            check.assertTrue((directory / results['index']).is_file())
+            check.assertEqual(app.activeDocument, original)
+            check.assertCountEqual(list(app.documents), documents)
+            return results['exports'][0]['formats']
+
+        first = run(STAMP, False, (2, 0))
+        native = Path(first['f3d']['path'])
+        snapshot = native.stat().st_mtime_ns, native.read_bytes()
+        second = run('20261221_123457', True, (0, 2))
+        check.assertEqual(opened, [])
+        for name in first:
+            check.assertEqual(second[name]['path'], first[name]['path'])
+        step = Path(first['step242']['path'])
+        check.assertTrue(step.is_relative_to(destination))
+        step.unlink()
+        third = run('20261221_123458', True, (1, 1))
+        check.assertEqual(third['f3d']['path'], str(native))
+        check.assertEqual((native.stat().st_mtime_ns, native.read_bytes()), snapshot)
+        check.assertFalse(step.exists())
+        check.assertTrue(Path(third['step242']['path']).is_file())
+        opened.clear()
+        resumed = entry.resume_backup(str(Path(destination) / '20261221_123458'), progress)
+        check.assertEqual(resumed['total_reused'], 2, resumed)
+        check.assertEqual(resumed['total_written'], 0)
+        check.assertEqual(opened, [])
+        check.assertEqual(app.activeDocument, original)
+        check.assertCountEqual(list(app.documents), documents)
+    print('PASS - changed-only backup and resume')
 
 
 def check_cloud_design(app, entry, result):

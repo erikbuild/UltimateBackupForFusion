@@ -98,6 +98,18 @@ class CleanupTests(unittest.TestCase):
 
 
 class InventoryTests(unittest.TestCase):
+    def test_changed_only_is_opt_in_and_saved_with_the_fresh_scan(self):
+        settings = dict(scope='folder', hub_id='team', formats=['fusion', 'step242'])
+        scan = dict(timestamp='20261222_163100', projects=[], errors=[], total_files=0, cancelled=False)
+        for choice in (None, True, False):
+            with self.subTest(choice=choice):
+                if choice is not None:
+                    settings['changed_only'] = choice
+                report = backup.inventory_report(scan, settings)
+                self.assertEqual(report, dict(scan, scope='folder', hub_id='team',
+                                              selected_formats=settings['formats'], changed_only=bool(choice)))
+        self.assertNotIn('changed_only', scan)
+
     def test_nested_branches_and_versions_survive_round_trip(self):
         left = folder('Parts', files=[{'name': 'pin', 'version_id': 'pin-left'}])
         right = folder('Parts', files=[{'name': 'pin', 'version_id': 'pin-right'}])
@@ -122,6 +134,28 @@ class InventoryTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_verified_children_are_counted_separately_from_their_parent_archive(self):
+        archive = dict(success=True, path='assembly.f3z', reused=True)
+        child = dict(archive, member='pin.f3d')
+        entries = [dict(status='success', formats={'f3z': item}) for item in (archive, child)]
+        report = report_results('stamp', 2, entries)
+        self.assertEqual(report['total_f3z'], 1)
+        self.assertEqual(report['total_embedded'], 1)
+        self.assertEqual(report['total_successful'], 2)
+
+    def test_format_summary_identifies_dependencies_and_reports_zero_writes(self):
+        results = dict(total_written=0, total_reused=4, total_outstanding=1,
+                       required_folders=['20261221_123456', 'Catch-up'], index='backup_index_date.json')
+        message = backup.format_summary(results)
+        self.assertIn('Written: 0', message)
+        self.assertIn('Reused: 4', message)
+        self.assertIn('Outstanding: 1', message)
+        self.assertIn('20261221_123456', message)
+        self.assertIn('Catch-up', message)
+        self.assertIn('backup_index_date.json', message)
+        self.assertNotIn('Keep', backup.format_summary(dict(results, required_folders=[])))
+        self.assertEqual(backup.format_summary({'scan_cancelled': True}), '')
+
     def test_unopenable_assembly_reports_every_missing_export_and_how_to_recover(self):
         formats = backup.design_formats(['fusion', 'step242', 'fbx'], linked=True)
         failures = backup.unfinished_exports(formats, {}, ValueError('Close or save the open design.'))
@@ -161,6 +195,18 @@ class ReportTests(unittest.TestCase):
         report = report_results('stamp', 2, entries)
         self.assertEqual(report['total_requires_f3z'], 1)
         self.assertEqual(report['status'], 'incomplete')
+
+    @unittest.skipIf(os.name == 'nt', 'Creating directory links can require extra permissions on Windows.')
+    def test_index_and_results_refuse_a_redirected_run_directory(self):
+        with tempfile.TemporaryDirectory() as output:
+            earlier = Path(output) / 'earlier'
+            earlier.mkdir()
+            run = Path(output) / 'run'
+            run.symlink_to(earlier, target_is_directory=True)
+            for phase in ('index', 'results'):
+                with self.subTest(phase=phase), self.assertRaisesRegex(OSError, 'backup directory'):
+                    write_report(run, phase, 'stamp', {'status': 'complete'})
+            self.assertEqual(list(earlier.iterdir()), [])
 
     def test_failed_report_write_preserves_existing_files(self):
         with tempfile.TemporaryDirectory() as output:

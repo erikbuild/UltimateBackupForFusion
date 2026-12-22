@@ -52,7 +52,14 @@ Save your edits, wait for uploads to finish and confirm the active hub. In **Des
 1. For a small first run, change **All Projects in Active Hub** to **Specific Folder** and click **Choose Fusion folder**. The backup includes subfolders. If the picker is unavailable, **Single Project** lets you choose a whole project from a list.
 2. Keep the two default formats or expand **More formats** for 12 additional options. You can select both STEP variants in the same run.
 3. Click **Choose backup directory** and pick a writable folder with enough free space. On macOS, use a volume that supports hard links, such as APFS.
-4. Click **Back up** and leave Fusion's active tab alone while it exports. Open the backup folder from the completion dialog to check the results.
+4. For repeat backups, you can check **Backup only if changed** under **Output Settings**. Leave it unchecked for a full, independent backup.
+5. Click **Back up** and leave Fusion's active tab alone while it exports. Open the backup folder from the completion dialog to check the results.
+
+### back up only changes
+
+Choose the same backup directory each time. The add-in scans for saved versions and checks earlier exports on disk. If you add STEP AP214 to a selection that already has verified Fusion and STEP AP242 copies, only AP214 needs exporting.
+
+**Keep the dated folders together.** The new folder contains the changed or missing exports and a [complete index](docs/backup-guide.md#find-files-across-backups) pointing to every verified copy. When nothing changed, Fusion can finish without opening any designs.
 
 ### resume an interrupted backup
 

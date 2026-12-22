@@ -26,13 +26,7 @@ def encode(snapshot):
 
 def safe_file(root, relative):
     """Follow only regular paths inside the selected backup directory."""
-    path = root
-    for part in relative.split('/'):
-        if (not part or part.endswith((' ', '.')) or backup_paths.WINDOWS_INVALID.search(part)
-                or backup_paths.WINDOWS_DEVICE.fullmatch(part.partition('.')[0].rstrip())):
-            raise ValueError(f'Unsafe backup path: {relative}')
-        backup_paths.check_directory(path)
-        path /= part
+    path = backup_paths.backup_path(root, relative)
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or not info.st_size
             or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
@@ -76,16 +70,16 @@ def index_designs(designs):
     return records
 
 
-def verified_path(root, copy):
+def verified_path(root, copy, archives=None):
     path = safe_file(root, copy['path'])
-    if recovery._checksum(path) != copy['sha256']:
+    if recovery.checksum(path, archives) != copy['sha256']:
         raise ValueError(f'Checksum mismatch: {path}')
     return path
 
 
-def verify_copy(root, design, selection):
+def verify_copy(root, design, selection, archives):
     copy = design[selection]
-    path = verified_path(root, copy)
+    path = verified_path(root, copy, archives)
     name = path.suffix[1:] if selection == 'fusion' else selection
     if name == 'f3z':
         try:
@@ -104,14 +98,19 @@ class Baseline:
     def __init__(self, root, hub_id):
         self.root = Path(root).absolute()
         self.records = {}
+        self.archives = {}
+        self.error = ''
         try:
             data = json.loads(safe_file(self.root, FILENAME).read_bytes())
             digest = data.pop('sha256')
-            if hub_id and data['hub_id'] == hub_id and data['version'] == 1 and _digest(data) == digest:
+            if data['version'] != 1 or _digest(data) != digest or not data['hub_id']:
+                raise ValueError('Invalid baseline.')
+            if data['hub_id'] == hub_id:
                 self.records = index_designs(data['designs'])
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            # The snapshot is optional. A damaged one supplies no candidates.
+        except FileNotFoundError:
             return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            self.error = f'Could not verify {FILENAME}. Check the backup directory or restore the baseline.'
 
     def __bool__(self):
         return bool(self.records)
@@ -122,7 +121,7 @@ class Baseline:
         try:
             design = self.records[target['id']]
             if design['version_id'] == target['version_id']:
-                return verify_copy(self.root, design, selection)
+                return verify_copy(self.root, design, selection, self.archives)
         except (OSError, ValueError, KeyError, TypeError):
             return None
         return None

@@ -129,6 +129,7 @@ def _verify_native(root, design, archives):
 def read_snapshot(source, inventory, digest):
     """Verify the complete snapshot without writing to the backup directory."""
     backup_paths.check_directory(source.parent)
+    backup_paths.check_directory(source)
     report, rows, checks = _metadata(source, digest)
     records = _designs(rows, _inventory(inventory, report), report)
     _additions(source, records, report, checks)

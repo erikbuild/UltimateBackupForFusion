@@ -5,13 +5,14 @@ import os
 import tempfile
 import time
 from collections import Counter
+from pathlib import Path
 from uuid import uuid4
 
 if __package__:
-    from .backup_paths import DownloadTimeout
+    from .backup_paths import check_directory, DownloadTimeout, publish_export
     from .export_formats import CLOUD_FORMATS
 else:
-    from backup_paths import DownloadTimeout
+    from backup_paths import check_directory, DownloadTimeout, publish_export
     from export_formats import CLOUD_FORMATS
 
 
@@ -109,11 +110,19 @@ def export_status(formats):
     return 'success' if succeeded == len(formats) else 'partial_success'
 
 
+def inventory_report(scan, settings):
+    """Keep the export choices with the saved versions used by Resume."""
+    return dict(scan, scope=settings['scope'], hub_id=settings['hub_id'],
+                selected_formats=settings['formats'], changed_only=settings.get('changed_only', False))
+
+
 def report_results(timestamp, total, exports, cancelled=False, errors=(), scan_errors=()):
     errors = [*errors, *scan_errors]
     counts = Counter(item['status'] for item in exports)
     close_errors = sum('close_error' in item for item in exports)
     assemblies = [item.get('formats', {}).get('f3z', {}) for item in exports]
+    verified = [item for item in assemblies if item.get('success')]
+    embedded = sum(bool(item.get('member')) for item in verified)
     if cancelled:
         status = 'cancelled'
     elif errors or counts['success'] != total or close_errors:
@@ -132,13 +141,31 @@ def report_results(timestamp, total, exports, cancelled=False, errors=(), scan_e
         'total_failed': counts['failed'],
         'total_skipped': counts['skipped'],
         'total_close_errors': close_errors,
-        'total_f3z': sum(bool(item.get('success')) for item in assemblies),
+        'total_f3z': len(verified) - embedded,
+        'total_embedded': embedded,
         'total_requires_f3z': sum(bool(item.get('requires_f3z')) for item in assemblies),
         'total_unprocessed': total - len(exports) + counts['cancelled'],
         'total_scan_errors': len(scan_errors),
         'errors': errors,
         'exports': exports
     }
+
+
+def format_summary(results):
+    """Show which earlier folders the user needs to keep with this run."""
+    if 'index' not in results:
+        return ''
+    text = (f'\nRequested exports\n'
+            f'Written: {results["total_written"]}    Reused: {results["total_reused"]}    '
+            f'Outstanding: {results["total_outstanding"]}\n'
+            f'Index: {results["index"]}\n')
+    folders = results['required_folders']
+    if folders:
+        label = ', '.join(folders) if len(folders) <= 3 else f'all {len(folders)} folders listed in the index'
+        text += f'Keep this backup together with {label}.\n'
+    if results.get('history_error'):
+        text += f'\n{results["history_error"]}\n'
+    return text
 
 
 def error_summary(results):
@@ -154,10 +181,14 @@ def error_summary(results):
 
 
 def write_report(directory, phase, timestamp, report):
+    check_directory(Path(directory))
     path = os.path.join(directory, f'backup_{phase}_{timestamp}.json')
     with tempfile.TemporaryDirectory(dir=directory) as staging:
         temporary = os.path.join(staging, 'report.json')
         with open(temporary, 'x', encoding='utf-8') as stream:
             json.dump(report, stream, indent=2, ensure_ascii=False)
-        os.replace(temporary, path)
+        if phase == 'index':
+            publish_export(temporary, path)
+        else:
+            os.replace(temporary, path)
     return path

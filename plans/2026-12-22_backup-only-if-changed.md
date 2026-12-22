@@ -57,3 +57,11 @@ Files include `UltimateBackupForFusion/commands/backupCommand/entry.py`, `Ultima
 - [ ] Use the Fusion check with disposable outputs. Verify the original documents and changed-only dialog, including Resume.
 - [ ] Import the approved baseline. Verify 2,034 native and 2,034 AP242 matches, including 24 parent members, using the saved inventory offline. Leave all earlier files intact.
 - [ ] Squash development checkpoints, rerun gates, merge and push. Leave the tagged release intact.
+
+## review follow-up
+
+- [ ] Reproduce a damaged baseline with sibling history, a complete Resume with no siblings, and repeated hashing of a parent. Use real files and check the failed tests before changing the add-in.
+- [ ] In `baseline.py`, `history.py` and `recovery.py`, distinguish an absent baseline from a rejected one. Ask before exporting uncovered formats, report rejected history and preserve current checkpoints.
+- [ ] Share backup path checks in `backup_paths.py`. Use the selected root consistently and reject redirected descendants.
+- [ ] Reuse verified parent digests within each pass only. Invalidate changed files and check the bytes again during indexing. Support cancellation during final verification.
+- [ ] Recheck the real inventory, review the changes independently and repeat the release gates.

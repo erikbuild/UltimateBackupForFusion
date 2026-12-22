@@ -53,6 +53,10 @@ Expect **PASS**. Open and cancel the directory picker, then switch back to **All
 
 These checks contact Autodesk and may trigger export emails. Use designs you have permission to export.
 
+To check **Backup only if changed**, open **Run Backup** with a command observer as described above. Confirm the checkbox starts off and that selecting it shows the folder retention hint. Switch to Resume and verify both controls disappear. Cancel the command.
+
+Run `checks['check_changed_only']()` with **02-2D Strategies** closed. The check exports that Autodesk sample to a temporary directory, repeats the scan without opening any documents, removes the test STEP and confirms that only STEP is written on the next pass. Resume must reuse both formats without another open.
+
 To test all 15 choices together, open a saved, standalone, single-part design without unsaved edits. Run `checks['check_all_formats'](adsk.core.Application.get().activeDocument.dataFile)`. This requests five real Autodesk conversions, checks both JSON reports and removes the temporary exports when finished.
 
 Close **02-2D Strategies** before this optional online test to exercise opening the Autodesk sample. The test scans the sample folder, exports with the sample closed and open, and checks that a separate unsaved sketch survives. It also checks that a paused cloud conversion allows the F3D to finish.
@@ -71,6 +75,16 @@ For nested delivery, use `check_linked_design(dataFile, require_slash=True)` wit
 import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
 ```
 
+## importing a catch-up index
+
+Backups with an inventory and progress log work automatically. The optional [import script](../scripts/import_baseline.py) handles a separately verified catch-up snapshot with `Backup index.csv`, `backup.json`, `SHA256SUMS` and its original Fusion inventory. It requires an independently recorded SHA-256 digest of the manifest. Use Python 3.14 or later for embedded designs with Zstandard compression.
+
+```sh
+python3.14 -B scripts/import_baseline.py "/path/to/backups/Catch-up" "/path/to/inventory.jsonl" "$MANIFEST_SHA256"
+```
+
+The script checks the identities, counts, archive members and output bytes before publishing `backup_baseline.json` beside the catch-up folder. It refuses to replace an existing baseline. Keep the baseline with its source folders. Every changed-only lookup rechecks the requested files on disk.
+
 ## key files
 
 Paths in this table are relative to the [install folder](../UltimateBackupForFusion/).
@@ -81,6 +95,9 @@ Paths in this table are relative to the [install folder](../UltimateBackupForFus
 | `commands/backupCommand/entry.py` | Fusion dialog, cloud inventory and document lifecycle |
 | `backup.py` | scope validation, outcome totals and JSON reports |
 | `recovery.py` | progress checkpoints, inventory validation and file checks before resuming |
+| `history.py` | earlier inventories and per-format checks for changed-only runs |
+| `baseline.py` | read and verify copies recorded in an imported baseline |
+| `backup_index.py` | direct recovery paths, dependencies and format counts |
 | `backup_paths.py` | local file naming and export checks |
 | `export_formats.py` | ordered choices, defaults, cloud labels and filename suffixes |
 | `export_checks.py` | STEP protocols, file signatures and package integrity |

@@ -91,6 +91,19 @@ def check_directory(path, label='backup directory'):
         raise OSError(f'Expected a {label} without links or redirects.')
 
 
+def backup_path(root, relative):
+    """Allow a user-selected root alias and refuse redirects beneath it."""
+    path = root
+    for part in relative.split('/'):
+        if (not part or part.endswith((' ', '.')) or WINDOWS_INVALID.search(part)
+                or WINDOWS_DEVICE.fullmatch(part.partition('.')[0].rstrip())):
+            raise ValueError(f'Unsafe backup path: {relative}')
+        if path != root:
+            check_directory(path)
+        path /= part
+    return path
+
+
 def check_download_directory(path):
     check_directory(path, 'private download directory')
 

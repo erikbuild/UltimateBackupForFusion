@@ -2,7 +2,7 @@
 
 Use the [first backup walkthrough](../README.md#run-a-backup) to select a folder and start a run. This guide explains what each export contains and how to check the result.
 
-[Export formats](#export-formats) · [Output structure](#output-structure) · [Recovery](#check-and-recover-a-backup) · [Troubleshooting](#troubleshooting)
+[Export formats](#export-formats) · [Output structure](#output-structure) · [Backup index](#find-files-across-backups) · [Recovery](#check-and-recover-a-backup) · [Troubleshooting](#troubleshooting)
 
 ## export formats
 
@@ -48,6 +48,7 @@ Each run gets a distinct folder. The add-in preserves the project and folder hie
 └── <timestamp>/
     ├── backup_analysis_<timestamp>.json
     ├── backup_progress_<timestamp>.jsonl
+    ├── backup_index_<timestamp>.json
     ├── backup_results_<timestamp>.json
     └── <Project Name>/
         ├── <Folder Name>/
@@ -62,18 +63,40 @@ Each run gets a distinct folder. The add-in preserves the project and folder hie
             └── design3_<timestamp>.f3d
 ```
 
+## find files across backups
+
+Check **Backup only if changed** under **Output Settings** and choose the parent directory that holds your dated backup folders. Choose only a directory you trust. If the add-in finds no backup history for this hub, it asks before starting a full export.
+
+Each run scans the selected scope. The add-in matches the hub, design ID, saved version ID and requested format against earlier inventories and progress logs. It checks the actual files against their SHA-256 checksums, starting with the most recent match. Reading large backups can take time even if nothing needs exporting.
+
+If the add-in cannot verify an imported `backup_baseline.json`, it can still reuse other verified backups. It asks before exporting any missing formats and records the warning in `history_error` in both the index and the results. Cancel and check the backup directory if you expected more matches.
+
+| What changed | What happens |
+|---|---|
+| You renamed or moved a design without changing its saved version | The index shows the current name and location and points to the earlier export |
+| You saved another version | Fusion exports the selected formats for that version |
+| You added a format, lost a file or edited a copy | The add-in looks for another verified copy, then exports only missing formats. The earlier files stay untouched. |
+| You selected a different project or folder | The index covers the current scope. Earlier backups outside it stay available. |
+| You deleted a cloud design | Its local exports remain in their original folders |
+
+To find a design, open `backup_index_<timestamp>.json` and search for its name or version ID. Read the format's `path` from the **parent backup directory**. For example, a path starting with `20261221_123456/` points into that dated folder. An entry with a `member` is part of a parent F3Z. Keep and restore the entire package, then locate the child inside the restored assembly. Look for any special instructions in `note`.
+
+**Keep the index and every folder in `required_folders` together with this run.** Move the whole backup directory as a unit. Before retiring earlier folders, make and verify an independent full backup of everything you want to keep with the checkbox off.
+
 ## check and recover a backup
 
 | report | what to check |
 |---|---|
 | `backup_analysis_<timestamp>.json` | Inventory of saved versions, selected formats (`fusion` covers both archive types, `step242` is AP242 and `step` is AP214), scan errors and whether scanning was cancelled |
 | `backup_progress_<timestamp>.jsonl` | Inventory checksum, design being opened, verified outputs and their checksums, file outcomes and close errors |
-| `backup_results_<timestamp>.json` | Actual formats, paths and sizes, version IDs, errors and skipped items. `total_f3z` counts verified assemblies and `total_requires_f3z` counts assemblies needing manual export |
+| `backup_index_<timestamp>.json` | Saved designs, per-format status, relative paths, checksums and required folders. Counts show formats written, reused and outstanding. A cancelled scan has no index. |
+| `backup_results_<timestamp>.json` | Actual formats, paths and sizes, version IDs, errors and skipped items. `total_f3z` counts verified assemblies, `total_embedded` counts children stored inside parent packages and `total_requires_f3z` counts assemblies needing manual export |
 
-- **Complete** means every inventoried file exported in every requested format. Open a representative F3D in Fusion and check its geometry before relying on the backup.
+- **Complete** means every inventoried file has a verified copy in every requested format. Open a representative F3D in Fusion and check its geometry before relying on the backup.
 - To restore an F3Z, use **Upload** in a separate, empty Fusion cloud folder. Wait for processing, open the restored assembly and check the linked components. [Fusion creates cloud copies during import](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_ImportManager_createFusionArchiveImportOptions.htm).
 - **Incomplete** includes partial exports, unsupported files such as drawings, inaccessible folders and document close errors. Look for `error`, `errors`, `reason`, `close_error` and `requires_f3z` in the results.
 - **Cancelled** counts unprocessed files from the inventory gathered so far. If an exchange file finished before you cancelled an F3Z download, the design counts as partially exported. **No files found** means the selected scope was empty.
+- Before publishing the index, the add-in checks each file again. If you cancel during this check, the index marks unchecked copies as outstanding. [Resume the run](#resume-a-run) to verify them in place.
 - A missing results report means the run is unconfirmed. Check disk space and permissions, then [resume the run](#resume-a-run). Keep the previous verified backup until you have checked its replacement.
 
 The add-in exports the saved version identified during the scan. If a different version is open or there are unsaved edits, save or close the affected document and retry. The add-in leaves your open documents alone and only closes unmodified documents it opened itself.
@@ -83,7 +106,9 @@ The add-in exports the saved version identified during the scan. If a different 
 1. Switch to the original hub. Check Fusion's **Job Status** for outstanding cloud requests before retrying. Wait for them to finish. A retry may send another export email.
 2. In **Run Backup**, choose **Resume interrupted backup**, then **Choose backup directory**. Pick the dated folder containing the analysis and progress log. Only use a folder you trust. Its inventory determines which designs Fusion will export.
 3. Review the file count and formats and click **Back up**. Leave the folder and the active tab alone while Fusion works. You can cancel and resume again.
-4. Check `backup_results_<timestamp>.json`. Reused exports have `reused: true`. Earlier reports stay in the same folder as `backup_previous_<timestamp>_<number>.json`.
+4. Check `backup_results_<timestamp>.json`. Reused exports have `reused: true`. Earlier reports and indexes stay in the same folder as `backup_previous_<timestamp>_<number>.json` and `backup_previous_index_<timestamp>_<number>.json`.
+
+Resume uses the original **Backup only if changed** setting and rechecks the referenced files. For a fresh scan that includes more recent saves, select a hub, project or folder instead.
 
 | condition | what happens |
 |---|---|

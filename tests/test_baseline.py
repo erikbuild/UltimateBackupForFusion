@@ -1,14 +1,17 @@
 # ABOUTME: Builds a catch-up snapshot and a Fusion inventory in a temporary backup directory.
 # ABOUTME: Checks exact version matches, embedded designs and refusals before publication.
+from contextlib import contextmanager
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
+from UltimateBackupForFusion import backup, backup_index, recovery
 from UltimateBackupForFusion.baseline import Baseline
 from tests.test_assembly_archive import archive_bytes, design, CHILD, LEAF, ROOT
 from tests.test_export_checks import step, AP214, AP242
@@ -110,6 +113,119 @@ class CatchUp(unittest.TestCase):
         self.assertEqual(result.stderr, '')
         self.assertNotIn(str(self.root), self.baseline.read_text(encoding='utf-8'))
         return Baseline(self.root, 'hub')
+
+    @contextmanager
+    def archive_reads(self, on_read=None):
+        """Observe each digest stream separately from reads of the ZIP directory."""
+        reads = []
+
+        def observe(frame, event, method):
+            if event == 'c_return' and method.__name__ == 'read' and frame.f_globals is vars(recovery):
+                stream = method.__self__
+                if stream.name == str(self.package) and stream not in reads:
+                    reads.append(stream)
+                    if on_read:
+                        on_read()
+
+        previous = sys.getprofile()
+        sys.setprofile(observe)
+        try:
+            yield reads
+        finally:
+            sys.setprofile(previous)
+
+    def archive_run(self, stamp):
+        directory = self.root / stamp
+        directory.mkdir()
+        folder = dict(name='Root', files=[self.assembly, self.part], subfolders=[])
+        project = dict(name='Workshop', folders=[folder], ancestors=[])
+        analysis = dict(timestamp=stamp, projects=[project], hub_id='hub', total_files=2,
+                        selected_formats=['fusion'], changed_only=True, cancelled=False, errors=[])
+        backup.write_report(directory, 'analysis', stamp, analysis)
+        return recovery.RunProgress.start(directory, stamp)
+
+    def test_checkpoint_and_imported_child_share_one_archive_read(self):
+        source = self.archive_run('20261221_123456')
+        target = source.targets[0]
+        destination = Path(target['base_path'] + '.f3z')
+        destination.parent.mkdir()
+        self.package = self.package.rename(destination)
+        source.verified(1, target, 'f3z', self.package)
+        for row in self.rows[:2]:
+            row[5] = self.package.relative_to(self.root).as_posix()
+        self.save()
+        self.publish()
+        run = self.archive_run('20261222_123456')
+
+        with self.archive_reads() as reads:
+            for index, target in enumerate(run.targets, 1):
+                pending, matches = run.remaining(index, target)
+                self.assertEqual(pending, [])
+                self.assertEqual(matches['f3z']['path'], str(self.package))
+
+        self.assertEqual(len(reads), 1)
+
+    def test_matching_and_indexing_each_hash_a_shared_archive_once(self):
+        self.publish()
+        stamp = '20261222_123456'
+        run = self.archive_run(stamp)
+        directory = run.directory
+
+        with self.archive_reads() as reads:
+            exports = []
+            for index, target in enumerate(run.targets, 1):
+                pending, formats = run.remaining(index, target)
+                self.assertEqual(pending, [])
+                exports.append(dict(status=backup.export_status(formats), formats=formats))
+            matching = len(reads)
+            results = backup.report_results(stamp, 2, exports)
+            backup_index.write(run, results)
+            indexing = len(reads) - matching
+            resumed = recovery.RunProgress.resume(directory, 'hub')
+            self.assertEqual(resumed.remaining(1, resumed.targets[0])[0], [])
+
+        self.assertEqual((matching, indexing, len(reads) - matching - indexing), (1, 1, 1))
+        report = json.loads((directory / results['index']).read_bytes())
+        self.assertEqual(report['total_reused'], 2)
+        self.assertEqual(report['exports'][1]['formats']['fusion']['member'], 'part.f3d')
+
+    def test_archive_changed_while_hashing_cannot_supply_a_match(self):
+        copies = self.publish()
+        damaged = self.package.read_bytes().replace(b'manifest', b'MANIFEST', 1)
+
+        with self.archive_reads(lambda: self.package.write_bytes(damaged)) as reads:
+            self.assertIsNone(copies.find(self.assembly, 'fusion'))
+
+        self.assertEqual(len(reads), 1)
+        self.assertIsNone(copies.find(self.part, 'fusion'))
+
+    def test_cached_parent_still_requires_the_exact_member_and_hash(self):
+        copies = self.publish()
+        self.assertEqual(copies.find(self.assembly, 'fusion')[0], 'f3z')
+        member = copies.records['part']['fusion']
+        for key, wrong in [('member', 'pin.f3d'), ('sha256', '0' * 64)]:
+            with self.subTest(key=key):
+                original = member[key]
+                member[key] = wrong
+                self.assertIsNone(copies.find(self.part, 'fusion'))
+                member[key] = original
+
+    def test_editing_or_replacing_a_parent_invalidates_its_digest(self):
+        copies = self.publish()
+        original = self.package.read_bytes()
+        damaged = original.replace(b'manifest', b'MANIFEST', 1)
+        self.assertNotEqual(original, damaged)
+        for path in [self.package, self.package.with_name('replacement.f3z')]:
+            with self.subTest(path=path.name):
+                self.package.write_bytes(original)
+                self.assertEqual(copies.find(self.assembly, 'fusion')[0], 'f3z')
+                info = self.package.stat()
+                path.write_bytes(damaged)
+                if path != self.package or os.name != 'nt':
+                    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+                if path != self.package:
+                    path.replace(self.package)
+                self.assertIsNone(copies.find(self.part, 'fusion'))
 
     def test_only_the_exact_design_version_and_selection_match_after_a_move(self):
         self.assertFalse(Baseline(self.root, 'hub'))
@@ -295,6 +411,7 @@ class CatchUp(unittest.TestCase):
 
     def test_redirected_folder_is_refused_during_import_and_reuse(self):
         copies = self.publish()
+        self.assertEqual(copies.find(self.assembly, 'fusion')[0], 'f3z')
         self.baseline.unlink()
         outside = self.package.parent.rename(self.root.parent / 'Outside')
         try:
