@@ -84,11 +84,15 @@ def archive_command(directory):
     return f'data.fileExport f3z "{directory}"'
 
 
-def check_download_directory(path):
+def check_directory(path, label='backup directory'):
     info = path.lstat()
     redirected = getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
     if redirected or not stat.S_ISDIR(info.st_mode):
-        raise OSError('Expected a private download directory.')
+        raise OSError(f'Expected a {label} without links or redirects.')
+
+
+def check_download_directory(path):
+    check_directory(path, 'private download directory')
 
 
 def archive_name_parts(design_name, *, windows):

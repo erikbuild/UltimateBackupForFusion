@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+### added
+- backup: the optional catch-up importer verifies a saved inventory, source manifest and export bytes before recording an independent comparison baseline.
+
 ### fixed
 - backup: F3Z exports can finish when Fusion treats a slash in the assembly name as a folder separator. The backup filename still uses an underscore.
 

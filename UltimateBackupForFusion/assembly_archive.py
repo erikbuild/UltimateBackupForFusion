@@ -28,13 +28,21 @@ def _check_contents(archive):
         raise ValueError('Empty or damaged archive')
 
 
+def check_design(archive, name):
+    """Check a standalone or embedded F3D including its design markers."""
+    _check_contents(archive)
+    for marker in ('Manifest.dat', 'Properties.dat'):
+        if not archive.getinfo(marker).file_size:
+            raise ValueError(f'Missing design data in {name}')
+
+
 def _design_number(value):
     if type(value) is not int or value < 1:
         raise ValueError('Invalid F3Z design ID or version number')
     return value
 
 
-def _check_graph(archive, version_id, references):
+def _check_graph(archive, expected):
     manifest = json.loads(archive.read('Manifest.json'), object_pairs_hook=_unique_fields)
     metadata = json.loads(archive.read('DesignDescription.json'), object_pairs_hook=_unique_fields)
     description = metadata['designDescription']
@@ -64,7 +72,7 @@ def _check_graph(archive, version_id, references):
         designs[identity] = item
 
     root = designs[_design_number(root_id)]
-    if (root['about'] != version_id or root['relativePath'] != manifest['root'] or
+    if ((expected is not None and root['about'] != expected[0]) or root['relativePath'] != manifest['root'] or
             str(description.get('currentVersion', root['version'])) != str(root['version'])):
         raise ValueError('F3Z root does not match the selected assembly version')
 
@@ -80,9 +88,30 @@ def _check_graph(archive, version_id, references):
                     raise ValueError('Inconsistent F3Z relationships')
             for child in ids:
                 edges.add((item['about'], designs[child]['about']))
-    if edges != references or not any(parent == version_id for parent, child in edges):
+    if (expected is not None and edges != expected[1]) or not any(parent == root['about'] for parent, child in edges):
         raise ValueError('F3Z links do not match the saved assembly references')
-    return paths | {name for name in archive.namelist() if name.endswith('.f3d') or name == 'pim.zip'}
+    members = {item['relativePath']: item['about'] for item in designs.values() if item is not root}
+    members[None] = root['about']
+    return members, paths | {name for name in archive.namelist() if name.endswith('.f3d') or name == 'pim.zip'}
+
+
+def design_versions(path, *, check_contents, expected=None):
+    """Map the root (None) and each exact F3D member name to their saved versions."""
+    with ZipFile(path) as archive:
+        if check_contents:
+            _check_contents(archive)
+        members, paths = _check_graph(archive, expected)
+        for name in paths:
+            if not check_contents:
+                if not archive.getinfo(name).file_size:
+                    raise ValueError(f'Missing package data in {name}')
+                continue
+            with archive.open(name) as stream, ZipFile(stream) as embedded:
+                if name.endswith('.f3d'):
+                    check_design(embedded, name)
+                else:
+                    _check_contents(embedded)
+    return members
 
 
 def verify_archive(path, version_id, references):
@@ -94,16 +123,7 @@ def verify_archive(path, version_id, references):
     if output.suffix.lower() != '.f3z':
         raise ValueError(f'Expected a Fusion assembly archive: {path}')
     try:
-        with ZipFile(output) as archive:
-            _check_contents(archive)
-            paths = _check_graph(archive, version_id, references)
-            for name in paths:
-                with archive.open(name) as stream, ZipFile(stream) as embedded:
-                    _check_contents(embedded)
-                    if name.endswith('.f3d'):
-                        for marker in ('Manifest.dat', 'Properties.dat'):
-                            if not embedded.getinfo(marker).file_size:
-                                raise ValueError(f'Missing design data in {name}')
+        design_versions(output, check_contents=True, expected=(version_id, references))
     except (OSError, ValueError):
         raise
     except Exception as error:
