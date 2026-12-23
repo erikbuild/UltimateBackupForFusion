@@ -23,8 +23,7 @@ BACKUP_EVENT = f'{CMD_ID}_export'
 SCOPES = ('all_projects', 'single_project', 'folder', 'resume')
 RESUME_HINT = ('Choose your own dated backup folder. Resume uses the saved versions and formats. '
                'Check Job Status first if a cloud export was interrupted.')
-HISTORY_HINT = ('Choose the same backup directory. Keep earlier folders together. '
-                'The index points to verified copies in those folders.')
+HISTORY_HINT = 'Use the same backup directory. Keep earlier folders together.'
 FORMATS = export_formats.FORMATS
 CMD_Description = 'Back up saved Fusion projects or folders to your computer.'
 
@@ -172,9 +171,9 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
     output_group.isExpanded = True
     output_group_inputs = output_group.children
     changed = output_group_inputs.addBoolValueInput('changed_only', 'Backup only if changed', True, '', False)
-    changed.isFullWidth = True
-    changed.tooltip = 'Reuse matching saved versions after checking each export. Missing formats are exported.'
-    history_hint = output_group_inputs.addTextBoxCommandInput('history_hint', '', HISTORY_HINT, 3, True)
+    changed.tooltip = ('Export changed versions and missing formats. '
+                       'The index points to verified copies in earlier folders.')
+    history_hint = output_group_inputs.addTextBoxCommandInput('history_hint', '', HISTORY_HINT, 1, True)
     history_hint.isFullWidth = True
     history_hint.isVisible = False
 

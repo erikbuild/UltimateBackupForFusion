@@ -7,6 +7,7 @@
 - backup: the optional catch-up importer verifies a saved inventory, source manifest and export bytes before recording an independent comparison baseline.
 
 ### fixed
+- backup: **Output Settings** displays the **Backup only if changed** label beside its checkbox. The reminder uses one line to leave room for the directory button.
 - backup: Run Backup warns before exporting when it cannot verify an imported baseline. Resume skips the full export prompt when all files are present. You can cancel the final file check and resume it later.
 - backup: F3Z exports can finish when Fusion treats a slash in the assembly name as a folder separator. The backup filename still uses an underscore.
 

@@ -40,20 +40,18 @@ capture = type('Capture', (adsk.core.CommandCreatedEventHandler,), {'notify': la
 definition.commandCreated.add(capture)
 ```
 
-Open **Run Backup**, select STL under **More formats** and collapse the group. Choose **Resume interrupted backup** and run these lines while the dialog stays open.
+Open **Run Backup** and run `checks['check_format_dialog'](dialogs[-1])`. Check that **Backup only if changed** has a visible label and starts unchecked. Select it and confirm that the reminder and **Choose backup directory** button are both visible. Select STL under **More formats** and collapse the group. Choose **Resume interrupted backup** and run these lines while the dialog stays open.
 
 ```python
 definition.commandCreated.remove(capture)
 checks['check_resume_dialog'](dialogs.pop())
 ```
 
-Expect **PASS**. Open and cancel the directory picker, then switch back to **All Projects in Active Hub**. Confirm STL is still selected and cancel the command.
+Expect **PASS**. Open and cancel the directory picker, then switch back to **All Projects in Active Hub**. Confirm STL and **Backup only if changed** are still selected and cancel the command.
 
 ## online checks
 
 These checks contact Autodesk and may trigger export emails. Use designs you have permission to export.
-
-To check **Backup only if changed**, open **Run Backup** with a command observer as described above. Confirm the checkbox starts off and that selecting it shows the folder retention hint. Switch to Resume and verify both controls disappear. Cancel the command.
 
 Run `checks['check_changed_only']()` with **02-2D Strategies** closed. The check exports that Autodesk sample to a temporary directory, repeats the scan without opening any documents, removes the test STEP and confirms that only STEP is written on the next pass. Resume must reuse both formats without another open. The check keeps a disposable unsaved sketch active between passes, verifies its circle survives and closes it on exit.
 
