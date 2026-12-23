@@ -1,4 +1,4 @@
-# link Ultimate Backup for Fusion 1.0.0 from a checkout
+# link Ultimate Backup for Fusion from a checkout
 
 The add-in lives in the inner `UltimateBackupForFusion/` folder. Fusion needs only that directory. For a standalone installation, follow the [copy instructions](../../README.md#installation).
 
@@ -13,7 +13,7 @@ The add-in lives in the inner `UltimateBackupForFusion/` folder. Fusion needs on
 
 1. Stop the add-in in **Scripts and Add-Ins**. If you linked the repository root through Fusion, unlink that entry. If you used a filesystem symlink in `AddIns`, move just the symlink outside `AddIns`. Keep the checkout in place.
 2. Restart Fusion and search for **UltimateBackupForFusion**. If the inner folder is already listed, select it. Otherwise use **+** to select the inner folder.
-3. Check that one entry shows version **1.0.0** and the expected full path. Click **Run** and open **Design > Utilities > Ultimate Backup > Run Backup**. Restore your startup preference.
+3. Check that one entry shows the version in the [add-in manifest](../../UltimateBackupForFusion/UltimateBackupForFusion.manifest) and the expected full path. Click **Run** and open **Design > Utilities > Ultimate Backup > Run Backup**. Restore your startup preference.
 
 ## scope and rollback
 

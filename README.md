@@ -6,7 +6,7 @@
   Back up Autodesk Fusion projects to your computer, with editable archives and STEP files in one run.
 </p>
 <p align="center">
-  <a href="UltimateBackupForFusion/UltimateBackupForFusion.manifest"><img alt="Version 1.0.0" src="https://img.shields.io/badge/version-1.0.0-1761bf"></a>
+  <a href="https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.1.0"><img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-1761bf"></a>
   <a href="#installation"><img alt="Autodesk Fusion" src="https://img.shields.io/badge/Autodesk-Fusion-f58a1f"></a>
   <a href="#installation"><img alt="macOS and Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows-1463c6"></a>
   <a href="#license"><img alt="License GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-22845a"></a>
@@ -26,7 +26,7 @@ Choose a folder, a project or the entire active hub. The add-in preserves your f
 
 Use an up-to-date Autodesk Fusion with the [cloud folder picker](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_CloudFolderDialog.htm). Fusion includes the Python runtime.
 
-1. [Download the source ZIP](https://github.com/erikbuild/UltimateBackupForFusion/archive/refs/heads/main.zip) and unzip it. Copy the **inner [UltimateBackupForFusion](UltimateBackupForFusion/)** folder into the directory for your system.
+1. [Download UltimateBackupForFusion-1.1.0.zip](https://github.com/erikbuild/UltimateBackupForFusion/releases/download/v1.1.0/UltimateBackupForFusion-1.1.0.zip) and unzip it. Copy the **UltimateBackupForFusion** folder into the directory for your system.
 
    | system | add-ins directory |
    |---|---|

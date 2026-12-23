@@ -2,6 +2,9 @@
 
 ## 2026-12-23
 
+### changed
+- installation: [version 1.1.0](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.1.0) packages the add-in in a single folder. The installation guide links directly to the release ZIP.
+
 ### fixed
 - backup: skipping drawings and other non-design files no longer marks a successful design backup incomplete. Results list each skipped file's extension. A selection containing only those files shows **No Fusion designs found**.
 
