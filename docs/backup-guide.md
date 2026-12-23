@@ -119,6 +119,14 @@ To find a file, open `backup_index_<timestamp>.json` and search for its name or 
 
 The add-in exports the saved version identified during the scan. If a different version is open or there are unsaved edits, save or close the affected document and retry. The add-in leaves your open documents alone. Fusion can flag a drawing or electronics tab as modified the instant it opens. The add-in closes its own tabs before waiting for a cloud download and reports unexpected changes.
 
+### when Fusion limits requests
+
+During a hub, project or folder scan, the add-in retries a failed file or subfolder listing after 5, 15 and 45 seconds if Fusion reports a rate limit or a matching folder validation error. The progress dialog shows the wait and you can cancel.
+
+If Fusion supplies a numeric `Retry-After` delay, the add-in honors the longer wait. Scanning stops if a wait would exceed two minutes, total retry waits would exceed five minutes, or Fusion requests another delay on the final attempt. Files already found can still be backed up.
+
+A missing listing keeps the backup incomplete. Check the scan errors, wait a few minutes and start a fresh backup to include missed files. **Backup only if changed** can reuse verified copies. Resume keeps the original inventory.
+
 ## resume a run
 
 1. Switch to the original hub. Check Fusion's **Job Status** for outstanding cloud requests before retrying. Wait for them to finish. A retry may send another export email.

@@ -2,6 +2,7 @@
 # ABOUTME: Publishes inventory and results reports as complete JSON files.
 import json
 import os
+import re
 import tempfile
 import time
 from collections import Counter
@@ -74,14 +75,62 @@ def design_formats(formats, linked):
     return sorted(extensions, key=CLOUD_FORMATS.__contains__)
 
 
+def _listing_throttled(message):
+    # Fusion can hide HTTP 429 behind either folder content validation error.
+    return (message.endswith(('internalvalidationerror : status.isok() && files',
+                              'internalvalidationerror : status.isok() && folders'))
+            or message.partition('\n')[0].strip() == '429' or 'too many requests' in message
+            or 'quota limit exceeded' in message or 'rate limit exceeded' in message
+            or re.search(r'\b(?:http(?:/\d+(?:\.\d+)?)?|status(?: code)?)[ :]+429\b', message) is not None)
+
+
+class ScanRetries:
+    """Share the limit on retry waits across one inventory."""
+    def __init__(self):
+        self.remaining = 300
+        self.stopped = False
+
+    def read_listing(self, read, pause):
+        """Retry a rejected collection read before processing any entries."""
+        if self.stopped:
+            raise RuntimeError('Scan stopped at the retry limit.')
+        for attempt, delay in enumerate((5, 15, 45, None), 1):
+            try:
+                return read()
+            except RuntimeError as error:
+                message = str(error).strip().lower()
+                if not _listing_throttled(message):
+                    raise
+                retry_after = re.search(r'\bretry-after:\s*([0-9]+)\b', message)
+                seconds = retry_after[1].lstrip('0') if retry_after else ''
+                if seconds and delay is not None:
+                    # Four significant digits already exceed the maximum wait.
+                    delay = max(delay, int(seconds[:4]))
+                if delay is None or delay > min(120, self.remaining):
+                    self.stopped = delay is not None or bool(seconds)
+                    reason = 'Scan stopped at the retry limit' if self.stopped else 'Listing failed'
+                    attempts = 'attempt' if attempt == 1 else 'attempts'
+                    raise RuntimeError(f'{reason} after {attempt} {attempts}. '
+                                       f'Wait before starting a fresh backup. {error}') from error
+                self.remaining -= delay
+                if pause(delay):
+                    raise InterruptedError('Scan cancelled during retry.') from None
+
+
 def wait_for_cleanup(linked, cancelled):
     """Give Fusion time to dispose of a closed document between exports."""
-    deadline = time.monotonic() + (2.5 if linked else 0.5)
+    wait_cancelled(2.5 if linked else 0.5, cancelled)
+
+
+def wait_cancelled(seconds, cancelled):
+    """Poll the cancellation callback throughout a timed pause."""
+    deadline = time.monotonic() + seconds
     while not cancelled():
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return
+            return False
         time.sleep(min(0.05, remaining))
+    return True
 
 
 def format_failure(name, error):

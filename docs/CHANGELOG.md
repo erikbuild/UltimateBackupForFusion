@@ -11,6 +11,7 @@
 - installation: [version 1.1.0](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.1.0) packages the add-in in a single folder. The installation guide links directly to the release ZIP.
 
 ### fixed
+- backup: hub, project and folder scans automatically retry file and subfolder listings when Fusion limits requests. You can cancel during the wait. Retry waits total at most five minutes per scan. A listing that still fails keeps the backup incomplete.
 - backup: skipping drawings and other non-design files no longer marks a successful design backup incomplete. Results list each skipped file's extension. A selection containing only those files shows **No Fusion designs found**.
 
 ## 2026-12-22

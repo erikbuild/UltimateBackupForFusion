@@ -53,6 +53,8 @@ Expect **PASS**. Open and cancel the directory picker, then switch back to **All
 
 These checks contact Autodesk and may trigger export emails. Use designs you have permission to export.
 
+To check automatic retries without exporting, pass a small, nonempty, unchanged Fusion DataFolder to `checks['check_scan_retries'](folder)`. This integration check replays the recorded file and subfolder errors once each, then reads live data. It compares the resulting inventory with a clean scan and checks that a long cooldown stops further listings.
+
 Use **Run Backup** on a folder containing one standalone design and one drawing. After both default formats succeed, check the dialog for **Backup complete**, **Fully backed up: 1** and **Non-design files skipped: 1**. Resume that run and check the same counts. A folder containing only drawings should show **No Fusion designs found**.
 
 Run `checks['check_changed_only']()` with **02-2D Strategies** closed. The check exports that Autodesk sample to a temporary directory, repeats the scan without opening any documents, removes the test STEP and confirms that only STEP is written on the next pass. Resume must reuse both formats without another open. The check keeps a disposable unsaved sketch active between passes, verifies its circle survives and closes it on exit.

@@ -523,12 +523,13 @@ def analyze_backup_scope(roots, timestamp, progressDialog):
         'errors': []
     }
     errors = analysis_data['errors']
+    retries = backup.ScanRetries()
     try:
         for index, (project, folder) in enumerate(roots, 1):
-            if progressDialog.wasCancelled:
+            if progressDialog.wasCancelled or retries.stopped:
                 break
             try:
-                project_data = analyze_project(project, folder, progressDialog, errors)
+                project_data = analyze_project(project, folder, progressDialog, errors, retries)
                 analysis_data['projects'].append(project_data)
                 analysis_data['total_files'] += project_data['file_count']
             except Exception as error:
@@ -539,7 +540,7 @@ def analyze_backup_scope(roots, timestamp, progressDialog):
     return analysis_data
 
 
-def analyze_project(project, folder, progressDialog, errors):
+def analyze_project(project, folder, progressDialog, errors, retries):
     """Analyze the target folder or the project's entire tree."""
     project_data = {
         'name': project.name,
@@ -551,13 +552,13 @@ def analyze_project(project, folder, progressDialog, errors):
 
     # Recursively analyze root folder
     root_folder = folder or project.rootFolder
-    folder_data = analyze_folder(root_folder, progressDialog, errors)
+    folder_data = analyze_folder(root_folder, progressDialog, errors, retries)
     project_data['folders'].append(folder_data)
     project_data['file_count'] = folder_data['file_count']
     return project_data
 
 
-def analyze_folder(folder, progressDialog, errors):
+def analyze_folder(folder, progressDialog, errors, retries):
     """Recursively analyze a folder and its contents."""
     folder_data = {
         'name': folder.name,
@@ -566,14 +567,25 @@ def analyze_folder(folder, progressDialog, errors):
         'subfolders': [],
         'file_count': 0
     }
-    progressDialog.message = f'Analyzing {folder.name}...'
+    name = folder_data['name']
+    scanning = f'Analyzing {name}...'
+    progressDialog.message = scanning
     adsk.doEvents()
     if progressDialog.wasCancelled:
         return folder_data
 
+    def pause(seconds):
+        progressDialog.message = f'Waiting {seconds} seconds before retrying {name}...'
+        events.log(f'Fusion listing unavailable. Waiting {seconds} seconds before retrying.')
+        try:
+            return backup.wait_cancelled(seconds, lambda: check_cancelled(progressDialog))
+        finally:
+            progressDialog.message = scanning
+
     # Get all data files in this folder
     try:
-        for index, data_file in enumerate(folder.dataFiles.asArray()):
+        files = retries.read_listing(lambda: folder.dataFiles.asArray(), pause)
+        for index, data_file in enumerate(files):
             if index % 20 == 0:
                 adsk.doEvents()
             if progressDialog.wasCancelled:
@@ -589,24 +601,30 @@ def analyze_folder(folder, progressDialog, errors):
                 folder_data['files'].append(file_info)
                 folder_data['file_count'] += 1
             except Exception as error:
-                errors.append(f'Cannot read item {index + 1} in {folder.name}: {error}')
+                errors.append(f'Cannot read item {index + 1} in {name}: {error}')
     except Exception as error:
-        errors.append(f'Cannot list files in {folder.name}: {error}')
+        if progressDialog.wasCancelled:
+            return folder_data
+        errors.append(f'Cannot list files in {name}: {error}')
+        if retries.stopped:
+            return folder_data
 
     # Recursively process subfolders
     try:
-        for index, subfolder in enumerate(folder.dataFolders.asArray()):
-            if progressDialog.wasCancelled:
+        subfolders = retries.read_listing(lambda: folder.dataFolders.asArray(), pause)
+        for index, subfolder in enumerate(subfolders):
+            if progressDialog.wasCancelled or retries.stopped:
                 break
             try:
-                subfolder_data = analyze_folder(subfolder, progressDialog, errors)
+                subfolder_data = analyze_folder(subfolder, progressDialog, errors, retries)
             except Exception as error:
-                errors.append(f'Cannot read subfolder {index + 1} in {folder.name}: {error}')
+                errors.append(f'Cannot read subfolder {index + 1} in {name}: {error}')
                 continue
             folder_data['subfolders'].append(subfolder_data)
             folder_data['file_count'] += subfolder_data['file_count']
     except Exception as error:
-        errors.append(f'Cannot read subfolders of {folder.name}: {error}')
+        if not progressDialog.wasCancelled:
+            errors.append(f'Cannot read subfolders of {name}: {error}')
     return folder_data
 
 

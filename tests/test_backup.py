@@ -74,6 +74,119 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(valid_selection('unknown', 'project-id', 'folder-id'))
 
 
+class ListingTests(unittest.TestCase):
+    files_error = '2 : InternalValidationError : status.isOk() && files'
+    folders_error = '2 : InternalValidationError : status.isOk() && folders'
+
+    def read_sequence(self, *responses):
+        responses = iter(responses)
+
+        def read():
+            result = next(responses)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        return read
+
+    def test_quota_errors_retry_the_missing_listing_without_duplicating_entries(self):
+        for message in (self.files_error, self.folders_error, 'HTTP 429', 'Too Many Requests',
+                        'Quota limit exceeded.', 'HTTP/2 429', 'Request failed with status code 429',
+                        'rate limit exceeded', '429'):
+            with self.subTest(message=message):
+                delays = []
+                read = self.read_sequence(RuntimeError(message), ['pin', 'bolt'])
+                self.assertEqual(backup.ScanRetries().read_listing(read, delays.append), ['pin', 'bolt'])
+                self.assertEqual(delays, [5])
+
+    def test_an_empty_listing_is_a_success(self):
+        self.assertEqual(backup.ScanRetries().read_listing(self.read_sequence([]), self.fail), [])
+
+    def test_repeated_limits_back_off_and_keep_the_last_failure_visible(self):
+        delays = []
+        last = RuntimeError('HTTP 429 Too Many Requests')
+        read = self.read_sequence(*[RuntimeError(self.files_error) for _ in range(3)], last, [])
+        with self.assertRaises(RuntimeError) as caught:
+            backup.ScanRetries().read_listing(read, delays.append)
+        self.assertIn('4 attempts', str(caught.exception))
+        self.assertIn('Wait', str(caught.exception))
+        self.assertIn(str(last), str(caught.exception))
+        self.assertEqual(delays, [5, 15, 45])
+
+    def test_retry_after_can_extend_but_never_shorten_a_pause(self):
+        delays = []
+        read = self.read_sequence(RuntimeError('429 Too Many Requests\nRetry-After: 0025'),
+                                  RuntimeError('HTTP 429 retry-after: 1'),
+                                  RuntimeError('429\r\nRetry-After: 60'), ['plate'])
+        self.assertEqual(backup.ScanRetries().read_listing(read, delays.append), ['plate'])
+        self.assertEqual(delays, [25, 15, 60])
+
+    def test_unrelated_failures_propagate_without_a_wait(self):
+        for message in ('Access denied', 'InternalValidationError : status.isOk() && item',
+                        'Invalid folder 1429', 'Access denied to folder 429', 'HTTP 403',
+                        '429 files could not be read: Access denied',
+                        '2 : InternalValidationError : status.isOk() && filesReady'):
+            with self.subTest(message=message):
+                failure = RuntimeError(message)
+                with self.assertRaises(RuntimeError) as caught:
+                    backup.ScanRetries().read_listing(self.read_sequence(failure, []), self.fail)
+                self.assertIs(caught.exception, failure)
+
+    def test_long_server_cooldown_is_reported_instead_of_retrying_early(self):
+        scan = backup.ScanRetries()
+        pauses = []
+        read = self.read_sequence(RuntimeError('HTTP 429 Retry-After: 120'), ['gear'])
+        self.assertEqual(scan.read_listing(read, pauses.append), ['gear'])
+        self.assertEqual(pauses, [120])
+
+        for seconds in (121, 86400):
+            with self.subTest(seconds=seconds):
+                scan = backup.ScanRetries()
+                read = self.read_sequence(RuntimeError(f'HTTP 429 Retry-After: {seconds}'), [])
+                with self.assertRaisesRegex(RuntimeError, f'Scan stopped.*{seconds}'):
+                    scan.read_listing(read, self.fail)
+                self.assertTrue(scan.stopped)
+                with self.assertRaisesRegex(RuntimeError, 'Scan stopped'):
+                    scan.read_listing(self.fail, self.fail)
+
+    def test_a_long_outage_cannot_multiply_waits_without_bound(self):
+        scan = backup.ScanRetries()
+        pauses = []
+        for _ in range(11):
+            read = self.read_sequence(*[RuntimeError(self.files_error) for _ in range(4)])
+            with self.assertRaises(RuntimeError) as caught:
+                scan.read_listing(read, pauses.append)
+            if scan.stopped:
+                break
+        self.assertTrue(scan.stopped)
+        self.assertIn('Scan stopped', str(caught.exception))
+        self.assertLessEqual(sum(pauses), 300)
+        self.assertGreaterEqual(sum(pauses), 260)
+        self.assertEqual(backup.ScanRetries().read_listing(self.read_sequence(['pin']), self.fail), ['pin'])
+
+    def test_a_cooldown_on_the_last_attempt_stops_the_scan(self):
+        scan = backup.ScanRetries()
+        read = self.read_sequence(*[RuntimeError('HTTP 429 Retry-After: 30') for _ in range(4)])
+        pauses = []
+        with self.assertRaisesRegex(RuntimeError, 'Scan stopped'):
+            scan.read_listing(read, pauses.append)
+        self.assertEqual(pauses, [30, 30, 45])
+        self.assertTrue(scan.stopped)
+
+    def test_cancel_during_backoff_does_not_request_another_listing(self):
+        start = time.monotonic()
+
+        def wait(seconds):
+            return backup.wait_cancelled(seconds, lambda: time.monotonic() - start >= 0.05)
+
+        with self.assertRaisesRegex(InterruptedError, 'cancelled'):
+            backup.ScanRetries().read_listing(self.read_sequence(RuntimeError(self.folders_error), ['pin']), wait)
+        self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_elapsed_wait_allows_a_retry(self):
+        self.assertFalse(backup.wait_cancelled(0.01, lambda: False))
+
+
 class CleanupTests(unittest.TestCase):
     def test_linked_designs_get_more_cleanup_time(self):
         for linked, duration in ((False, 0.5), (True, 2.5)):

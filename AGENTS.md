@@ -162,6 +162,12 @@ decisions.
 
 <!-- add entries below -->
 
+- 2026-12-23 - On macOS, Fusion 2707.1.38 logged 16 HTTP 429 responses
+  to folder content reads across two hub scans. Python reported ten
+  `InternalValidationError : status.isOk() && files` failures and six
+  ending in `&& folders`. A successful subfolder read one second later
+  still left 83 files out. Retry each collection before walking its entries.
+
 - 2026-12-23 - Fusion 2707.1.38 on macOS stalled in waitForOpenToComplete
   when opening a drawing invisibly. Closing the last library tab cancelled
   a visible progress dialog. Opening non-model tabs visibly and suspending

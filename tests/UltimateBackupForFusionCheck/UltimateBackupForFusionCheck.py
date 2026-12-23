@@ -501,6 +501,50 @@ def check_changed_only():
     print('PASS - changed-only backup and resume')
 
 
+def check_scan_retries(folder):
+    """Replay recorded listing failures at the boundary of a live folder scan."""
+    import time
+
+    check = TestCase()
+    progress = application().userInterface.createProgressDialog()
+    progress.isCancelButtonShown = True
+    progress.show('Checking scan retries', 'Reading folder contents', 0, 100)
+
+    class ListingReplay:
+        def __init__(self, **errors):
+            self.errors = errors
+
+        def __getattr__(self, name):
+            if name in self.errors:
+                raise RuntimeError(self.errors.pop(name))
+            return getattr(folder, name)
+
+    try:
+        with backup_command() as entry:
+            project = folder.parentProject
+            expected = entry.analyze_backup_scope([(project, folder)], STAMP, progress)
+            check.assertFalse(expected['cancelled'])
+            check.assertEqual(expected['errors'], [])
+            check.assertGreater(expected['total_files'], 0)
+
+            replay = ListingReplay(dataFiles='2 : InternalValidationError : status.isOk() && files',
+                                   dataFolders='2 : InternalValidationError : status.isOk() && folders')
+            start = time.monotonic()
+            recovered = entry.analyze_backup_scope([(project, replay)], STAMP, progress)
+            check.assertEqual(recovered['errors'], [])
+            check.assertEqual(recovered, expected)
+            check.assertGreaterEqual(time.monotonic() - start, 10)
+
+            blocked = ListingReplay(dataFolders='HTTP 429 Retry-After: 600')
+            partial = entry.analyze_backup_scope([(project, blocked), (project, folder)], STAMP, progress)
+            check.assertEqual(len(partial['projects']), 1)
+            check.assertIn('Scan stopped', partial['errors'][0])
+            check.assertEqual(partial['total_files'], len(expected['projects'][0]['folders'][0]['files']))
+    finally:
+        progress.hide()
+    print('PASS - recovered both listings and stopped on a long cooldown')
+
+
 def check_cloud_design(app, entry, result):
     """Exercise the read-only 02-2D Strategies sample with and without an open tab."""
     check = TestCase()
