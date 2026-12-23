@@ -414,8 +414,6 @@ def check_changed_only():
 
     check = TestCase()
     app = application()
-    original = app.activeDocument
-    documents = list(app.documents)
     opened = []
 
     class Opened(adsk.core.DocumentEventHandler):
@@ -425,6 +423,8 @@ def check_changed_only():
     with backup_command() as entry, tempfile.TemporaryDirectory() as destination, ExitStack() as stack:
         sample = app.data.findFileById('urn:adsk.wipprod:fs.file:vf.KoBHzV4mTOiNvFStiBwpzA?version=1')
         check.assertIsNotNone(sample, 'Autodesk sample is unavailable')
+        original = stack.enter_context(unsaved_sketch(app))
+        documents = list(app.documents)
         settings = dict(scope='folder', selected_folder=sample.parentFolder.id, hub_id=app.data.activeHub.id,
                         formats=['fusion', 'step242'])
         progress = app.userInterface.createProgressDialog()

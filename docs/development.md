@@ -55,7 +55,7 @@ These checks contact Autodesk and may trigger export emails. Use designs you hav
 
 To check **Backup only if changed**, open **Run Backup** with a command observer as described above. Confirm the checkbox starts off and that selecting it shows the folder retention hint. Switch to Resume and verify both controls disappear. Cancel the command.
 
-Run `checks['check_changed_only']()` with **02-2D Strategies** closed. The check exports that Autodesk sample to a temporary directory, repeats the scan without opening any documents, removes the test STEP and confirms that only STEP is written on the next pass. Resume must reuse both formats without another open.
+Run `checks['check_changed_only']()` with **02-2D Strategies** closed. The check exports that Autodesk sample to a temporary directory, repeats the scan without opening any documents, removes the test STEP and confirms that only STEP is written on the next pass. Resume must reuse both formats without another open. The check keeps a disposable unsaved sketch active between passes, verifies its circle survives and closes it on exit.
 
 To test all 15 choices together, open a saved, standalone, single-part design without unsaved edits. Run `checks['check_all_formats'](adsk.core.Application.get().activeDocument.dataFile)`. This requests five real Autodesk conversions, checks both JSON reports and removes the temporary exports when finished.
 
