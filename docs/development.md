@@ -10,7 +10,7 @@ Run the offline tests before testing inside Fusion. The host checks exercise rea
 |---|---|
 | `make test` or `python3 -m unittest discover -s tests -v` | Run unit and filesystem integration tests outside Fusion |
 | `make preflight` | Run the repository audits |
-| Add `tests/UltimateBackupForFusionCheck` under **Scripts** in Fusion and click **Run** | Check event lifetimes, export a temporary solid in all ten local formats, compare OBJ and STL dimensions, check both STEP schemas and compare the volumes after importing F3D and both STEP files |
+| Add `tests/UltimateBackupForFusionCheck` under **Scripts** in Fusion and click **Run** | Check event lifetimes, export a temporary solid in all ten local formats, verify that skipping a drawing keeps the run complete, compare OBJ and STL dimensions, check both STEP schemas and compare the volumes after importing F3D and both STEP files |
 | Check `DEBUG = True` in `UltimateBackupForFusion/config.py` and restart the add-in | View details in the Text Commands window |
 
 The Fusion check logs a pass or failure and the location of `UltimateBackupForFusionCheck.json` in the system temporary directory. For the following checks, select Python in **Text Commands** and substitute the absolute path to the checkout.
@@ -52,6 +52,8 @@ Expect **PASS**. Open and cancel the directory picker, then switch back to **All
 ## online checks
 
 These checks contact Autodesk and may trigger export emails. Use designs you have permission to export.
+
+Use **Run Backup** on a folder containing one standalone design and one drawing. After both default formats succeed, check the dialog for **Backup complete**, **Fully backed up: 1** and **Non-design files skipped: 1**. Resume that run and check the same counts. A folder containing only drawings should show **No Fusion designs found**.
 
 Run `checks['check_changed_only']()` with **02-2D Strategies** closed. The check exports that Autodesk sample to a temporary directory, repeats the scan without opening any documents, removes the test STEP and confirms that only STEP is written on the next pass. Resume must reuse both formats without another open. The check keeps a disposable unsaved sketch active between passes, verifies its circle survives and closes it on exit.
 

@@ -9,3 +9,4 @@
 
 1. Exercise the production file classification and the dialog summary in offline tests. Distinguish the raw `.design` extension from a Fusion design and confirm a skipped `.f3d` cannot report success.
 2. Replay the inventoried extensions, verify the installed command and recheck the reports before pushing.
+3. Exercise the command's drawing skip alongside the real solid in the local Fusion check. Confirm the check catches a missing extension in a scratch copy and document the visible dialog check.

@@ -247,6 +247,19 @@ def check_exports(app, entry, result):
         check.assertEqual({key: value for key, value in exports.items() if not value['success']}, {})
         check.assertEqual(checkpoints, formats)
         result['sizes'] = check_files(base, formats, exports)
+
+        drawing = dict(project='Workshop', folder='', name='Plan', id='plan', extension='f2d',
+                       version_id='plan-v1', version_number=1)
+        skipped = entry.export_file(drawing, [], None)
+        check.assertEqual(skipped['status'], 'skipped')
+        check.assertEqual(skipped['extension'], 'f2d')
+        check.assertEqual(skipped['formats'], {})
+        solid = dict(status=entry.backup.export_status(exports), formats=exports)
+        report = entry.backup.report_results(STAMP, 2, [solid, skipped])
+        check.assertEqual(report['status'], 'complete')
+        check.assertEqual(report['total_successful'], 1)
+        check.assertEqual(report['total_skipped'], 1)
+
         mesh = Path(exports['obj']['path'])
         check.assertIn(b'mtllib mesh.mtl', mesh.read_bytes())
         check.assertIn(b'newmtl', mesh.with_suffix('.mtl').read_bytes())
