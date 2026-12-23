@@ -5,7 +5,7 @@
 	"description":	{
 		"":	"Back up Fusion designs and linked assemblies in 15 formats, including Fusion archives and STEP. Optionally include uploaded files, drawings, electronics projects and libraries."
 	},
-	"version":	"1.2.0",
+	"version":	"1.2.1",
 	"runOnStartup":	false,
 	"supportedOS":	"windows|mac",
 	"editEnabled":	true,

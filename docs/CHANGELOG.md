@@ -7,6 +7,7 @@
 - reports: drawings use the same file type whether exported, reused or skipped. Missing schematic and board entries explain when to resume a failed project or include an excluded project.
 
 ### changed
+- installation: [version 1.2.1](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.2.1) includes automatic retries for rate-limited scans in the [add-in ZIP](https://github.com/erikbuild/UltimateBackupForFusion/releases/download/v1.2.1/UltimateBackupForFusion-1.2.1.zip).
 - installation: [version 1.2.0](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.2.0) includes all four non-model options in the [add-in ZIP](https://github.com/erikbuild/UltimateBackupForFusion/releases/download/v1.2.0/UltimateBackupForFusion-1.2.0.zip). Fusion archives and STEP AP242 remain the defaults.
 - installation: [version 1.1.0](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.1.0) packages the add-in in a single folder. The installation guide links directly to the release ZIP.
 

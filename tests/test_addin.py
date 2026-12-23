@@ -48,7 +48,7 @@ class FusionInstallation(unittest.TestCase):
         settings = json.loads(manifest.read_text(encoding='utf-8'))
         self.assertEqual(settings['autodeskProduct'], 'Fusion')
         self.assertEqual(settings['type'], 'addin')
-        self.assertEqual(settings['version'], '1.2.0')
+        self.assertEqual(settings['version'], '1.2.1')
         icon = ET.parse(ADDIN / settings['iconFilename']).getroot()
         self.assertEqual(icon.tag, '{http://www.w3.org/2000/svg}svg')
         self.assertTrue(icon.findall('.//{*}path'))
