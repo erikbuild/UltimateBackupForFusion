@@ -3,9 +3,9 @@
 	"type":	"addin",
 	"author":	"erikbuild",
 	"description":	{
-		"":	"Back up saved designs and linked assemblies in 15 formats, including Fusion archives, STEP AP242 and STEP AP214, with JSON reports."
+		"":	"Back up Fusion designs and linked assemblies in 15 formats, including Fusion archives and STEP. Optionally include uploaded files, drawings, electronics projects and libraries."
 	},
-	"version":	"1.1.0",
+	"version":	"1.2.0",
 	"runOnStartup":	false,
 	"supportedOS":	"windows|mac",
 	"editEnabled":	true,
