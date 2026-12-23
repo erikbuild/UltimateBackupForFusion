@@ -1,5 +1,10 @@
 # changelog
 
+## 2026-12-23
+
+### fixed
+- backup: skipping drawings and other non-design files no longer marks a successful design backup incomplete. Results list each skipped file's extension. A selection containing only those files shows **No Fusion designs found**.
+
 ## 2026-12-22
 
 ### added

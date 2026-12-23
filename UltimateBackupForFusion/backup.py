@@ -116,18 +116,28 @@ def inventory_report(scan, settings):
                 selected_formats=settings['formats'], changed_only=settings.get('changed_only', False))
 
 
+def skipped_file(extension):
+    """Keep the raw extension separate from display labels such as design and drawing."""
+    if not extension or extension == 'f3d':
+        raise ValueError('Only known non-design files can be skipped.')
+    return dict(status='skipped', extension=extension, file_type='drawing' if extension == 'f2d' else extension,
+                reason='Only Fusion designs can be exported by this command.')
+
+
 def report_results(timestamp, total, exports, cancelled=False, errors=(), scan_errors=()):
     errors = [*errors, *scan_errors]
     counts = Counter(item['status'] for item in exports)
+    excluded = sum(item['status'] == 'skipped' and item.get('extension') not in (None, '', 'f3d')
+                   for item in exports)
     close_errors = sum('close_error' in item for item in exports)
     assemblies = [item.get('formats', {}).get('f3z', {}) for item in exports]
     verified = [item for item in assemblies if item.get('success')]
     embedded = sum(bool(item.get('member')) for item in verified)
     if cancelled:
         status = 'cancelled'
-    elif errors or counts['success'] != total or close_errors:
+    elif errors or counts['success'] + excluded != total or close_errors:
         status = 'incomplete'
-    elif total == 0:
+    elif not counts['success']:
         status = 'empty'
     else:
         status = 'complete'
@@ -149,6 +159,23 @@ def report_results(timestamp, total, exports, cancelled=False, errors=(), scan_e
         'errors': errors,
         'exports': exports
     }
+
+
+def result_summary(results):
+    """Show design coverage and intentional skips in the completion dialog."""
+    title = {
+        'complete': 'Backup complete',
+        'incomplete': 'Backup incomplete',
+        'empty': 'No Fusion designs found' if results['total_skipped'] else 'No files found',
+        'cancelled': 'Backup cancelled'
+    }[results['status']]
+    return (f'{title}\n\n'
+            f'Files analyzed: {results["total_files"]}\n'
+            f'Fully backed up: {results["total_successful"]}\n'
+            f'Partially backed up: {results["total_partial"]}\n'
+            f'Non-design files skipped: {results["total_skipped"]}\n'
+            f'Failed: {results["total_failed"]}\n'
+            f'Unprocessed: {results["total_unprocessed"]}\n')
 
 
 def format_summary(results):

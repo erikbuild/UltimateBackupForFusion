@@ -74,7 +74,8 @@ class BackupIndex(unittest.TestCase):
         self.assertNotIn(str(self.root), self.index.read_text())
 
     def test_reused_member_and_step_follow_their_sources_when_backups_move(self):
-        run = self.start(['fusion', 'step242', 'step'], changed_only=True)
+        drawing = dict(PART, name='Plan', id='plan', version_id='plan-v2', extension='f2d')
+        run = self.start(['fusion', 'step242', 'step'], [PART, drawing], changed_only=True)
         assembly = self.root / '20261221_123456' / 'Parent.f3z'
         assembly.parent.mkdir()
         with ZipFile(assembly, 'w') as archive:
@@ -91,13 +92,17 @@ class BackupIndex(unittest.TestCase):
 
         formats = dict(f3z=reused(assembly, member='Pin.f3d'), step242=reused(step, note='Wireframe'),
                        step=reused(ap214))
-        results = backup.report_results(STAMP, 1, [dict(status='success', formats=formats)])
+        skipped = backup.skipped_file(drawing['extension'])
+        results = backup.report_results(STAMP, 2, [dict(status='success', formats=formats), skipped])
         backup_index.write(run, results)
 
         moved = self.root.rename(self.root.with_name('moved'))
         index = json.loads((moved / STAMP / self.index.name).read_bytes())
         self.assertTrue(index['changed_only'])
+        self.assertEqual(index['exports'][1]['status'], 'skipped')
+        self.assertEqual(index['exports'][1]['reason'], skipped['reason'])
         for report in (index, results):
+            self.assertEqual(report['status'], 'complete')
             self.assertEqual(report['required_folders'], ['20261220_123456', '20261221_123456'])
             self.assertEqual(report['total_reused'], 3)
             self.assertEqual(report['total_written'], 0)

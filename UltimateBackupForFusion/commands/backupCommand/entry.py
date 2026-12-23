@@ -416,19 +416,7 @@ def execute_backup(backup_settings):
         progressDialog.hide()
 
         # Show completion message
-        title = {
-            'complete': 'Backup complete',
-            'incomplete': 'Backup incomplete',
-            'empty': 'No files found',
-            'cancelled': 'Backup cancelled'
-        }[results['status']]
-        msg = (f'{title}\n\n'
-               f'Files analyzed: {results["total_files"]}\n'
-               f'Fully backed up: {results["total_successful"]}\n'
-               f'Partially backed up: {results["total_partial"]}\n'
-               f'Skipped: {results["total_skipped"]}\n'
-               f'Failed: {results["total_failed"]}\n'
-               f'Unprocessed: {results["total_unprocessed"]}\n')
+        msg = backup.result_summary(results)
         if results['total_f3z']:
             msg += f'Verified F3Z archives: {results["total_f3z"]}\n'
         if results['total_embedded']:
@@ -730,9 +718,7 @@ def export_file(target, formats, progressDialog, cloud_paused=False, prior=None,
     }
     # Handle drawings - skip them
     if target['extension'] != 'f3d':
-        export_info['file_type'] = 'drawing' if target['extension'] == 'f2d' else target['extension']
-        export_info['status'] = 'skipped'
-        export_info['reason'] = 'Only Fusion designs can be exported by this command.'
+        export_info.update(backup.skipped_file(target['extension']))
         return export_info
 
     doc = None

@@ -134,6 +134,54 @@ class InventoryTests(unittest.TestCase):
 
 
 class ReportTests(unittest.TestCase):
+    def test_skipped_non_designs_do_not_reduce_design_coverage(self):
+        skips = [backup.skipped_file(ext) for ext in ('f2d', 'pdf')]
+        self.assertEqual([item['file_type'] for item in skips], ['drawing', 'pdf'])
+        report = report_results('stamp', 3, [dict(status='success', file_type='design'), *skips])
+        self.assertEqual(report['status'], 'complete')
+        self.assertEqual(report['total_successful'], 1)
+        self.assertEqual(report['total_skipped'], 2)
+        self.assertEqual(report['total_unprocessed'], 0)
+
+    def test_only_non_designs_leaves_nothing_to_back_up(self):
+        report = report_results('stamp', 1, [backup.skipped_file('pdf')])
+        self.assertEqual(report['status'], 'empty')
+        self.assertEqual(report['total_skipped'], 1)
+
+    def test_skips_cannot_mask_missing_designs_errors_or_cancellation(self):
+        skipped = backup.skipped_file('f2d')
+        entries = [skipped, dict(status='success', file_type='design')]
+        for status in ('skipped', 'partial_success', 'failed'):
+            with self.subTest(status=status):
+                design = dict(status=status, file_type='design', extension='f3d')
+                self.assertEqual(report_results('stamp', 3, [*entries, design])['status'], 'incomplete')
+        self.assertEqual(report_results('stamp', 3, entries)['status'], 'incomplete')
+        self.assertEqual(report_results('stamp', 1, [skipped], scan_errors=['unreadable'])['status'], 'incomplete')
+        self.assertEqual(report_results('stamp', 2, entries, cancelled=True)['status'], 'cancelled')
+
+    def test_design_extension_is_a_non_design_but_f3d_cannot_be_skipped(self):
+        skipped = backup.skipped_file('design')
+        self.assertEqual(report_results('stamp', 1, [skipped])['status'], 'empty')
+        with self.assertRaises(ValueError):
+            backup.skipped_file('f3d')
+
+    def test_dialog_distinguishes_skips_from_failures_and_an_empty_selection(self):
+        drawing = backup.skipped_file('f2d')
+        cases = [
+            ([], False, 'No files found'),
+            ([drawing], False, 'No Fusion designs found'),
+            ([drawing, dict(status='success')], False, 'Backup complete'),
+            ([drawing, dict(status='failed')], False, 'Backup incomplete'),
+            ([drawing], True, 'Backup cancelled')
+        ]
+        for entries, cancelled, title in cases:
+            with self.subTest(title=title):
+                report = report_results('stamp', len(entries), entries, cancelled=cancelled)
+                lines = backup.result_summary(report).splitlines()
+                self.assertEqual(lines[0], title)
+                if drawing in entries:
+                    self.assertIn('Non-design files skipped: 1', lines)
+
     def test_verified_children_are_counted_separately_from_their_parent_archive(self):
         archive = dict(success=True, path='assembly.f3z', reused=True)
         child = dict(archive, member='pin.f3d')

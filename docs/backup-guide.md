@@ -92,10 +92,11 @@ To find a design, open `backup_index_<timestamp>.json` and search for its name o
 | `backup_index_<timestamp>.json` | Saved designs, per-format status, relative paths, checksums and required folders. Counts show formats written, reused and outstanding. A cancelled scan has no index. |
 | `backup_results_<timestamp>.json` | Actual formats, paths and sizes, version IDs, errors and skipped items. `total_f3z` counts verified assemblies, `total_embedded` counts children stored inside parent packages and `total_requires_f3z` counts assemblies needing manual export |
 
-- **Complete** means every inventoried file has a verified copy in every requested format. Open a representative F3D in Fusion and check its geometry before relying on the backup.
+- **Complete** means every Fusion design in the scan has a verified copy in every requested format. The add-in skips drawings, PDFs and other non-design files. Check each skipped item's `extension` and `reason` in the results. Open a representative F3D in Fusion and check its geometry before relying on the backup.
 - To restore an F3Z, use **Upload** in a separate, empty Fusion cloud folder. Wait for processing, open the restored assembly and check the linked components. [Fusion creates cloud copies during import](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_ImportManager_createFusionArchiveImportOptions.htm).
-- **Incomplete** includes partial exports, unsupported files such as drawings, inaccessible folders and document close errors. Look for `error`, `errors`, `reason`, `close_error` and `requires_f3z` in the results.
-- **Cancelled** counts unprocessed files from the inventory gathered so far. If an exchange file finished before you cancelled an F3Z download, the design counts as partially exported. **No files found** means the selected scope was empty.
+- **Incomplete** includes missing or partial design exports, inaccessible folders and document close errors. Look for `error`, `errors`, `reason`, `close_error` and `requires_f3z` in the results.
+- **Cancelled** counts unprocessed files from the inventory gathered so far. If an exchange file finished before you cancelled an F3Z download, the design counts as partially exported.
+- **No Fusion designs found** means the scan found only non-design files. **No files found** means the selected scope was empty.
 - Before publishing the index, the add-in checks each file again. If you cancel during this check, the index marks unchecked copies as outstanding. [Resume the run](#resume-a-run) to verify them in place.
 - A missing results report means the run is unconfirmed. Check disk space and permissions, then [resume the run](#resume-a-run). Keep the previous verified backup until you have checked its replacement.
 
