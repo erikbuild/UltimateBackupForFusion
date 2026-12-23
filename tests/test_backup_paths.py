@@ -324,6 +324,19 @@ class BackupFiles(unittest.TestCase):
             verify_export(str(output), False)
         self.assertEqual(verify_export(str(output), True), 134)
 
+    def test_original_download_requires_bytes_without_interpreting_the_extension(self):
+        output = self.root / 'upload.step'
+        output.touch()
+        with self.assertRaisesRegex(OSError, 'empty'):
+            backup_paths.verify_file(output, True)
+        contents = b'original upload'
+        output.write_bytes(contents)
+        with self.assertRaisesRegex(OSError, 'Fusion'):
+            backup_paths.verify_file(output, False)
+        self.assertEqual(backup_paths.verify_file(output, True), len(contents))
+        with self.assertRaisesRegex(OSError, 'STEP'):
+            verify_export(str(output), True)
+
     def test_stl_requires_a_positive_triangle_count_and_matching_size(self):
         output = self.root / 'part.stl'
         for count, length in ((0, 0), (1, 49), (1, 51), (2, 50)):
@@ -374,3 +387,5 @@ class BackupFiles(unittest.TestCase):
 
         with self.assertRaisesRegex(OSError, 'regular file'):
             verify_export(str(output), True)
+        with self.assertRaisesRegex(OSError, 'regular file'):
+            backup_paths.verify_file(output, True)

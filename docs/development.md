@@ -75,6 +75,12 @@ For nested delivery, use `check_linked_design(dataFile, require_slash=True)` wit
 import runpy; runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py')['check_linked_design'](adsk.core.Application.get().activeDocument.dataFile)
 ```
 
+## checking non-model files
+
+With only a clean blank tab open, pass `check_non_models(files, destination)` six saved DataFiles in the active hub and a fresh empty local directory. Use an uploaded PDF, a library, a drawing with its source available, a schematic, a board and their parent electronics project. This requests cloud archives. The check runs a full backup, Resume and a changed-only pass. Expect five direct outputs for six files, including two named members in the project F3Z. Use the [restore checks](backup-guide.md#non-model-files) in separate empty folders.
+
+From a single clean blank tab, run `checks['check_library_safety'](library)` with a saved library DataFile. The check protects a previously opened library, cancels a staged export, checks the checkpoint before publication and confirms the temporary unsaved sketch survives. It closes its test tabs on exit.
+
 ## importing a catch-up index
 
 Backups with an inventory and progress log work automatically. The optional [import script](../scripts/import_baseline.py) handles a separately verified catch-up snapshot with `Backup index.csv`, `backup.json`, `SHA256SUMS` and its original Fusion inventory. It requires an independently recorded SHA-256 digest of the manifest. Use Python 3.14 or later for embedded designs with Zstandard compression.
@@ -102,5 +108,7 @@ Paths in this table are relative to the [install folder](../UltimateBackupForFus
 | `export_formats.py` | ordered choices, defaults, cloud labels and filename suffixes |
 | `export_checks.py` | STEP protocols, file signatures and package integrity |
 | `cloud_export.py` | saved design identifiers and download handling for online conversions |
+| `commands/backupCommand/non_models.py` | uploaded originals and native drawing and electronics exports |
+| `native_archive.py` | drawing and electronics relationships, PDF structure and library contents |
 | `assembly_archive.py` | F3Z manifests, versioned links and nested file integrity |
 | `events.py` | Fusion callback registration, cleanup and diagnostics |

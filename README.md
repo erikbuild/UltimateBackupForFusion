@@ -20,7 +20,7 @@
 
 ![Run Backup in Fusion beside a blue and orange coupling, with Home/Test selected and Fusion archive and STEP AP242 checked](docs/screenshots/run-backup.png)
 
-Choose a folder, a project or the entire active hub. The add-in preserves your folder structure, checks each export and records the saved version of each design. Each run has its own timestamped folder.
+Choose a folder, a project or the entire active hub. The add-in preserves your folder structure, checks each export and records the saved version of each file. Each run has its own timestamped folder.
 
 ## installation
 
@@ -54,6 +54,19 @@ Save your edits, wait for uploads to finish and confirm the active hub. In **Des
 3. Click **Choose backup directory** and pick a writable folder with enough free space. On macOS, use a volume that supports hard links, such as APFS.
 4. For repeat backups, you can check **Backup only if changed** under **Output Settings**. Leave it unchecked for a full, independent backup.
 5. Click **Back up** and leave Fusion's active tab alone while it exports. Open the backup folder from the completion dialog to check the results.
+
+### include non-model files
+
+The [source folder](UltimateBackupForFusion/) includes four optional categories under **Include non-model files**. They start unchecked. The 1.1.0 ZIP above contains the design-only version.
+
+| select | files saved |
+|---|---|
+| Uploaded files | Original PDFs, images, ZIPs, Gerbers and other downloadable files |
+| Drawings | Editable F3Z with linked models and a separate PDF of all sheets |
+| Electronics projects | F3Z with linked schematics and boards |
+| Electronics libraries | Native FLBR files |
+
+Close the related tabs before starting. To back up only these categories, clear the design formats. **Backup only if changed** and **Resume interrupted backup** cover these files too. See [how to restore each type](docs/backup-guide.md#non-model-files).
 
 ### back up only changes
 

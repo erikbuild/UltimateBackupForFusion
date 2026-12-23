@@ -229,17 +229,22 @@ def publish_obj(staging, destination, verified=None):
     publish_export(mesh, destination / mesh.name)
 
 
-def verify_export(path: str, succeeded: bool) -> int:
-    """Return the exported byte count or raise an error suitable for the run report."""
+def verify_file(path, succeeded: bool) -> int:
+    """Require a successful transfer and a nonempty regular file regardless of its name."""
     if not succeeded:
         raise OSError(f'Fusion reported a failed export: {path}')
-    output = Path(path)
-    info = output.lstat()
+    info = Path(path).lstat()
     if not stat.S_ISREG(info.st_mode):
         raise OSError(f'Export is not a regular file: {path}')
     if info.st_size == 0:
         raise OSError(f'Export is empty: {path}')
+    return info.st_size
 
+
+def verify_export(path: str, succeeded: bool) -> int:
+    """Return the exported byte count or raise an error suitable for the run report."""
+    size = verify_file(path, succeeded)
+    output = Path(path)
     extension = output.suffix.lower()
     if extension == '.f3d':
         try:
@@ -253,7 +258,7 @@ def verify_export(path: str, succeeded: bool) -> int:
     elif extension == '.step':
         with output.open('rb') as stream:
             start = stream.read(32)
-            stream.seek(max(0, info.st_size - 64))
+            stream.seek(max(0, size - 64))
             end = stream.read(64)
         if not start.startswith(b'ISO-10303-21;') or not end.rstrip().endswith(b'END-ISO-10303-21;'):
             raise OSError(f'Missing STEP exchange markers: {path}')
@@ -261,9 +266,9 @@ def verify_export(path: str, succeeded: bool) -> int:
         with output.open('rb') as stream:
             stream.seek(80)
             triangles = int.from_bytes(stream.read(4), 'little')
-        if not triangles or info.st_size != 84 + 50 * triangles:
+        if not triangles or size != 84 + 50 * triangles:
             raise OSError(f'Invalid binary STL triangle count or file size: {path}')
-    return info.st_size
+    return size
 
 
 def export_targets(projects, directory, timestamp):

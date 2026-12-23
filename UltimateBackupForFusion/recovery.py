@@ -79,6 +79,15 @@ def contents(name, path, archives=None):
     return {path.name: checksum(path, archives)}
 
 
+def _upload_name(name):
+    """Keep the actual filename suffix when a long upload name needs truncating."""
+    safe = backup_paths.unique_name(name, set())
+    suffix = Path(name).suffix
+    if not safe.endswith(suffix) and re.fullmatch(r'\.[a-zA-Z0-9_-]{1,32}', suffix):
+        return safe + suffix
+    return safe
+
+
 def _choices(base, selection):
     if selection == 'fusion':
         return [(name, export_formats.output_path(base, name)) for name in ('f3d', 'f3z')]
@@ -129,7 +138,7 @@ class RunProgress:
         self.formats = self.analysis.get('selected_formats')
         if (self.analysis.get('timestamp') != timestamp or not self.analysis.get('hub_id')
                 or not isinstance(self.formats, list) or not self.formats
-                or any(not isinstance(name, str) or name not in export_formats.FORMATS for name in self.formats)
+                or any(not isinstance(name, str) or name not in export_formats.ALL_FORMATS for name in self.formats)
                 or len(set(self.formats)) != len(self.formats)):
             raise ValueError('Invalid inventory or export choices. Start a fresh backup.')
         if (not isinstance(self.analysis.get('projects'), list) or not isinstance(self.analysis.get('errors'), list)
@@ -142,8 +151,11 @@ class RunProgress:
         if len(self.targets) != self.analysis.get('total_files'):
             raise ValueError('Incomplete inventory. Start a fresh backup.')
         for target in self.targets:
-            if not all(target.get(key) for key in ('id', 'version_id', 'extension', 'version_number')):
+            if (not all(target.get(key) for key in ('id', 'version_id', 'extension', 'version_number'))
+                    or not isinstance(target['extension'], str)):
                 raise ValueError(INVALID_INVENTORY)
+            if 'original' in export_formats.for_file(self.formats, target['extension']):
+                target['base_path'] = str(Path(target['base_path']) / _upload_name(target['name']))
         self.path = self.directory / f'backup_progress_{timestamp}.jsonl'
         self.exports = {}
         self.interruptions = Counter()
@@ -213,7 +225,8 @@ class RunProgress:
     def summary(self):
         count = len(self.targets)
         noun = 'file' if count == 1 else 'files'
-        labels = ', '.join(export_formats.FORMATS[name].label for name in self.formats)
+        labels = ', '.join(export_formats.ALL_FORMATS[name].label for name in self.formats
+                           if name != 'pdf' or 'drawing' not in self.formats)
         text = f'Found {count} {noun}. Click Back up to check copies and retry missing exports for {labels}.'
         if self.analysis.get('changed_only') is True:
             text += ' Backup only if changed is on. Keep earlier backup folders together in the backup directory.'
@@ -221,7 +234,7 @@ class RunProgress:
             index, attempts = self.interruptions.most_common(1)[0]
             item = f'Item {index} ({self.targets[index - 1]["name"]})'
             if attempts >= 2:
-                text += f' {item} was interrupted twice. Resume will finish the other designs first.'
+                text += f' {item} was interrupted twice. Resume will finish the other files first.'
             else:
                 text += f' {item} was interrupted. Resume will check it before retrying.'
         return text
@@ -231,7 +244,11 @@ class RunProgress:
         if (type(index) is not int or index < 1 or row['version_id'] != self.targets[index - 1]['version_id']
                 or row['event'] not in ('opening', 'verified', 'finished')):
             raise ValueError('Invalid backup progress record.')
+        choices = export_formats.for_file(self.formats, self.targets[index - 1]['extension'])
         if row['event'] == 'opening':
+            formats = row.get('formats', choices)
+            if not isinstance(formats, list) or not formats or any(name not in choices for name in formats):
+                raise ValueError('Invalid opening progress record.')
             self.interruptions[index] += 1
         elif row['event'] == 'finished':
             # A deferred visit must survive a later interruption in the same pass.
@@ -242,7 +259,7 @@ class RunProgress:
         else:
             name = row['format']
             selection = 'fusion' if name in ('f3d', 'f3z') else name
-            if selection not in self.formats or name == 'fusion' or not isinstance(row['files'], dict):
+            if selection not in choices or name == 'fusion' or not isinstance(row['files'], dict):
                 raise ValueError('Invalid export progress record.')
             self.exports[index, selection] = row
 
@@ -307,12 +324,12 @@ class RunProgress:
             )
         pending = []
         outcomes = {}
-        for selection in self.formats:
+        for selection in export_formats.for_file(self.formats, target['extension']):
             result = published_export(base, selection, self.exports.get((index, selection)))
             if not result and self.interruptions[index] >= 2:
                 outcomes[selection] = {
                     'success': False, 'deferred': True,
-                    'error': 'Two attempts were interrupted here. Check this design in Fusion, then resume again.'
+                    'error': 'Two attempts were interrupted here. Check this file in Fusion, then resume again.'
                 }
                 continue
             if not result and self.history:

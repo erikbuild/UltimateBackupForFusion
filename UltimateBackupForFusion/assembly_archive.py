@@ -14,7 +14,8 @@ def _unique_fields(pairs):
     return fields
 
 
-def _check_contents(archive):
+def check_archive_contents(archive):
+    """Check portable member paths and CRCs without extracting files."""
     names = set()
     for member in archive.infolist():
         name = member.orig_filename
@@ -29,8 +30,8 @@ def _check_contents(archive):
 
 
 def check_design(archive, name):
-    """Check a standalone or embedded F3D including its design markers."""
-    _check_contents(archive)
+    """Check a standalone or embedded Fusion document and its design markers."""
+    check_archive_contents(archive)
     for marker in ('Manifest.dat', 'Properties.dat'):
         if not archive.getinfo(marker).file_size:
             raise ValueError(f'Missing design data in {name}')
@@ -42,7 +43,8 @@ def _design_number(value):
     return value
 
 
-def _check_graph(archive, expected):
+def read_graph(archive, extensions):
+    """Validate the package root and identify the permitted Fusion documents."""
     manifest = json.loads(archive.read('Manifest.json'), object_pairs_hook=_unique_fields)
     metadata = json.loads(archive.read('DesignDescription.json'), object_pairs_hook=_unique_fields)
     description = metadata['designDescription']
@@ -66,14 +68,32 @@ def _check_graph(archive, expected):
         version = _design_number(item['version'])
         content_type = item.get('contentType', 'f3d')
         zipped_design = content_type == 'zip' and name.endswith('.zip.f3d')
-        if (not name.endswith('.f3d') or '/' in name or (content_type != 'f3d' and not zipped_design)
+        extension = Path(name).suffix[1:]
+        if (extension not in extensions or '/' in name or (content_type != extension and not zipped_design)
                 or not item['about'].endswith(f'?version={version}')):
             raise ValueError(f'Invalid embedded design: {name} (content type {content_type!r}, version {version})')
         designs[identity] = item
 
     root = designs[_design_number(root_id)]
-    if ((expected is not None and root['about'] != expected[0]) or root['relativePath'] != manifest['root'] or
+    if (root['relativePath'] != manifest['root'] or
             str(description.get('currentVersion', root['version'])) != str(root['version'])):
+        raise ValueError('F3Z root does not match the archive metadata')
+    return root, designs, paths
+
+
+def reference_ids(reference):
+    """Cross-check each reference's object IDs against its relationships."""
+    ids = {_design_number(child) for child in reference['ids']}
+    if 'relationships' in reference:
+        related = {_design_number(r['id']) for r in reference['relationships']}
+        if related != ids:
+            raise ValueError('Inconsistent F3Z relationships')
+    return ids
+
+
+def _check_graph(archive, expected):
+    root, designs, paths = read_graph(archive, ('f3d',))
+    if expected is not None and root['about'] != expected[0]:
         raise ValueError('F3Z root does not match the selected assembly version')
 
     edges = set()
@@ -81,12 +101,7 @@ def _check_graph(archive, expected):
         for reference in item['references']:
             if reference['type'] != 'XREF':
                 continue
-            ids = {_design_number(child) for child in reference['ids']}
-            if 'relationships' in reference:
-                related = {_design_number(r['id']) for r in reference['relationships']}
-                if related != ids:
-                    raise ValueError('Inconsistent F3Z relationships')
-            for child in ids:
+            for child in reference_ids(reference):
                 edges.add((item['about'], designs[child]['about']))
     if (expected is not None and edges != expected[1]) or not any(parent == root['about'] for parent, child in edges):
         raise ValueError('F3Z links do not match the saved assembly references')
@@ -99,7 +114,7 @@ def design_versions(path, *, check_contents, expected=None):
     """Map the root (None) and each exact F3D member name to their saved versions."""
     with ZipFile(path) as archive:
         if check_contents:
-            _check_contents(archive)
+            check_archive_contents(archive)
         members, paths = _check_graph(archive, expected)
         for name in paths:
             if not check_contents:
@@ -110,7 +125,7 @@ def design_versions(path, *, check_contents, expected=None):
                 if name.endswith('.f3d'):
                     check_design(embedded, name)
                 else:
-                    _check_contents(embedded)
+                    check_archive_contents(embedded)
     return members
 
 

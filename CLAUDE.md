@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Ultimate Backup for Fusion offers 15 design export choices and writes JSON inventory and results reports. The Fusion archive and STEP AP242 are selected by default. A failed F3Z check flags the assembly for manual export.
+Ultimate Backup for Fusion offers 15 design export choices and four optional non-model categories. It writes JSON inventory and results reports. The Fusion archive and STEP AP242 are selected by default. A failed F3Z check flags the assembly for manual export.
 
 ## Development Environment
 
@@ -44,6 +44,7 @@ UltimateBackupForFusion/
 ├── export_checks.py               # Protocol, header and archive validation
 ├── cloud_export.py                # Online conversion requests and downloads
 ├── assembly_archive.py            # Linked assembly validation
+├── native_archive.py              # Drawing and electronics file validation
 ├── events.py                      # Fusion callback lifetimes and diagnostics
 ├── LICENSE                        # GNU GPL version 3
 ├── NOTICE                         # Copyright and version 3 or later grant
@@ -100,10 +101,11 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
    - With **Backup only if changed**, checks missing choices against earlier copies in the same parent directory before opening Fusion documents. The index records direct paths and required folders.
    - Resolves the inventoried version and checks for open documents and unsaved edits
    - Maps the Fusion archive selection to F3D for standalone designs and F3Z for linked assemblies
+   - Routes uploads, drawings, electronics projects and libraries through `commands/backupCommand/non_models.py`. Resolves schematic and board versions against verified project members after the export loop.
    - Selects AP242 and AP214 explicitly and checks the exported schema before publishing either STEP file
    - Requests online exports one at a time and processes Fusion events while waiting. A download timeout defers further online jobs and allows local exports to continue
    - Verifies each export before moving it into the local project tree
-   - Flushes a checkpoint for each verified export. Closes only unchanged documents opened by the backup, processes events during cleanup and restores the original tab when available
+   - Flushes a checkpoint for each verified export. Leaves existing documents open and restores the original tab when available. Drawing and electronics tabs can open already marked modified. Check their exact versions and initial state before closing them, then process events during cleanup.
 
 4. **Post-Export Report** (`create_post_export_report()`):
    - Generates JSON report of export results (success/failure per file)

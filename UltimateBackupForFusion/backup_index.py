@@ -4,7 +4,7 @@
 from collections import Counter
 from pathlib import Path
 
-from . import backup, backup_paths, recovery
+from . import backup, backup_paths, export_formats, recovery
 
 
 _IDENTITY = ('project', 'folder', 'name', 'id', 'version_id', 'version_number', 'extension')
@@ -45,7 +45,9 @@ def write(run, results, progress=None):
         item = {key: target[key] for key in _IDENTITY}
         export = results['exports'][index - 1] if index <= len(results['exports']) else {}
         item.update({key: export[key] for key in ('reason', 'error', 'close_error') if key in export})
-        choices = run.formats if target['extension'] == 'f3d' else []
+        choices = export_formats.for_file(run.formats, target['extension'])
+        if target['extension'] in ('fsch', 'fbrd') and 'electronics' in run.formats:
+            choices = ['electronics']
         formats = {choice: dict(status='unprocessed') for choice in choices}
         for name, outcome in export.get('formats', {}).items():
             selection = 'fusion' if name in ('f3d', 'f3z') else name
@@ -71,7 +73,8 @@ def write(run, results, progress=None):
             details = {key: outcome[key] for key in ('member', 'note') if key in outcome}
             formats[selection] = dict(status=status, format=name, path=path.as_posix(),
                                       files=files, bytes=outcome['bytes'], **details)
-        counts.update(entry['status'] for entry in formats.values())
+        counts.update(entry['status'] for key, entry in formats.items()
+                      if key != 'electronics' or not entry.get('member'))
         exports.append(dict(item, status=export.get('status', 'unprocessed'), formats=formats))
 
     if missing or cancelled:

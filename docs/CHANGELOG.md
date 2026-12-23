@@ -2,6 +2,10 @@
 
 ## 2026-12-23
 
+### added
+- backup: choose uploaded originals, drawings with PDF copies, electronics projects and libraries under **Include non-model files**. All four choices start unchecked. Resume and changed-only backups check the selected files and their archive members. See [how to restore each type](backup-guide.md#non-model-files).
+- reports: drawings use the same file type whether exported, reused or skipped. Missing schematic and board entries explain when to resume a failed project or include an excluded project.
+
 ### changed
 - installation: [version 1.1.0](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.1.0) packages the add-in in a single folder. The installation guide links directly to the release ZIP.
 

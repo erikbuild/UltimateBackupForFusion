@@ -24,6 +24,15 @@ def _check_format(format_id):
 def command(format_id, directory, lineage_id):
     """Export the open design identified by its lineage, regardless of tab order."""
     _check_format(format_id)
+    return _command(format_id, directory, lineage_id)
+
+
+def native_command(directory, lineage_id):
+    """Request the specified drawing or electronics project as a Fusion archive."""
+    return _command('f3z', directory, lineage_id)
+
+
+def _command(format_id, directory, lineage_id):
     directory = Path(directory)
     check_command_path(directory)
     if not isinstance(lineage_id, str) or not re.fullmatch(r'urn:adsk\.[a-z0-9]+:dm\.lineage:[A-Za-z0-9_-]+', lineage_id):

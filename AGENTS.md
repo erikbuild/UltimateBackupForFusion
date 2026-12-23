@@ -1,8 +1,8 @@
 # Ultimate Backup for Fusion
 
 Ultimate Backup for Fusion runs inside Autodesk Fusion on macOS and Windows. It exports
-designs from selected projects or folders in 15 selectable formats and writes
-JSON reports before and after export.
+designs in 15 selectable formats and optionally backs up uploads, drawings,
+electronics projects and libraries. It writes JSON reports before and after export.
 
 ## apps
 
@@ -161,6 +161,13 @@ changelogs are owned per app (`apps/*/docs/CHANGELOG.md`); this section is for c
 decisions.
 
 <!-- add entries below -->
+
+- 2026-12-23 - Fusion 2707.1.38 on macOS stalled in waitForOpenToComplete
+  when opening a drawing invisibly. Closing the last library tab cancelled
+  a visible progress dialog. Opening non-model tabs visibly and suspending
+  progress during synchronous tab changes let six sample files finish.
+  For the restored drawing, opening the restored model first yielded four
+  views. At 150 dpi the only changed pixels were the project name.
 
 - 2026-12-22 - Fusion 2707.1.38 on macOS marked an F3Z job complete
   without delivering a file for a name containing a slash. Creating the

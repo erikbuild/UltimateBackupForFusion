@@ -25,6 +25,23 @@ The add-in checks each file before publishing it. These checks identify the form
 | STL | binary mesh for printing | positive triangle count and matching file size |
 | USDZ | packaged scene for augmented reality | package checksums and USD layer header |
 
+### non-model files
+
+Expand **Include non-model files** and select the categories to protect. For an independent restore test, use a separate empty Fusion folder for each upload. Keep the original backup files until you have checked the copies.
+
+| category | what the backup checks | how to restore and check |
+|---|---|---|
+| Uploaded files | A completed download and a checksum of the saved bytes. The timestamped folder preserves the portable original filename and suffix. | Open the file in its application or upload the original to Fusion. Compare the bytes after downloading it again. |
+| Drawings | The drawing and linked model versions in the F3Z, plus the PDF header, cross-reference offset and trailer. | Upload the whole `.drawing.f3z`. Open the restored model first, then the drawing. Check sheets, views and model links. The project name in a title block can change in the destination project. Keep the PDF as a record of the original sheet. |
+| Electronics projects | The project version and each linked board and schematic version in the F3Z. | Upload the whole `.electronics.f3z`. Open the project and check that the schematic and board link to each other. |
+| Electronics libraries | The FLBR package, Fusion metadata and embedded library XML. | Upload the FLBR. Check symbols, footprints, devices and any [linked 3D models](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/How-to-upload-libraries-while-preserving-linked-3D-models-in-Autodesk-Fusion-Electronics.html). External models can depend on the original hub. |
+
+A drawing can reference an earlier model version. The archive must match the drawing's saved links. A schematic or board counts as covered only if its exact version is inside a verified project package. If the project failed to export, resolve the error and resume. If it was outside the backup scope, include it in a fresh backup. Otherwise check the project's saved links.
+
+The electronics check accepts linked schematics and boards. A project archive that also contains a 3D PCB model will be flagged for review. The drawing check also flags model files without a recorded link. Check the results for configured designs and keep any separate PDF that succeeded.
+
+Close drawings and electronics documents and their linked tabs before starting. Fusion can show a dialog for a missing source drawing. Dismiss it to let the run record that failure. An uploaded file can take time to download, and Fusion may pause until it finishes.
+
 ### online conversions
 
 The add-in chooses F3D for standalone designs and F3Z for linked assemblies. Keep Fusion online and leave the active tab alone during the request. Autodesk packages each F3Z in the cloud and may send a download-ready email for each assembly.
@@ -35,7 +52,7 @@ Formats labeled **cloud** require Autodesk's online converters and the latest sa
 
 ### translator settings
 
-Both STEP variants, SAT and the online conversions use Fusion text commands that may change with a Fusion update. If a conversion fails, check the results report and use [File > Export](https://help.autodesk.com/view/fusion360/ENU/?contextId=TPD-DESIGN-EXPORT) for that format. For a linked design, verify that the archive is F3Z and includes its references.
+Both STEP variants, SAT, FLBR and the online conversions use Fusion text commands that may change with a Fusion update. If a conversion fails, check the results report and use [File > Export](https://help.autodesk.com/view/fusion360/ENU/?contextId=TPD-DESIGN-EXPORT) for that format. For a linked design, verify that the archive is F3Z and includes its references.
 
 The STEP translator uses a temporary name, `model.step`, inside the file header. Use the exported filename and JSON report to identify the design. Fusion can retain the last STEP protocol for other scripts that rely on its default.
 
@@ -79,7 +96,7 @@ If the add-in cannot verify an imported `backup_baseline.json`, it can still reu
 | You selected a different project or folder | The index covers the current scope. Earlier backups outside it stay available. |
 | You deleted a cloud design | Its local exports remain in their original folders |
 
-To find a design, open `backup_index_<timestamp>.json` and search for its name or version ID. Read the format's `path` from the **parent backup directory**. For example, a path starting with `20261221_123456/` points into that dated folder. An entry with a `member` is part of a parent F3Z. Keep and restore the entire package, then locate the child inside the restored assembly. Look for any special instructions in `note`.
+To find a file, open `backup_index_<timestamp>.json` and search for its name or version ID. Read the format's `path` from the **parent backup directory**. For example, a path starting with `20261221_123456/` points into that dated folder. An entry with a `member` is part of a parent F3Z. Keep and restore the entire package, then locate the child inside the restored assembly or electronics project. Look for any special instructions in `note`.
 
 **Keep the index and every folder in `required_folders` together with this run.** Move the whole backup directory as a unit. Before retiring earlier folders, make and verify an independent full backup of everything you want to keep with the checkbox off.
 
@@ -89,23 +106,23 @@ To find a design, open `backup_index_<timestamp>.json` and search for its name o
 |---|---|
 | `backup_analysis_<timestamp>.json` | Inventory of saved versions, selected formats (`fusion` covers both archive types, `step242` is AP242 and `step` is AP214), scan errors and whether scanning was cancelled |
 | `backup_progress_<timestamp>.jsonl` | Inventory checksum, design being opened, verified outputs and their checksums, file outcomes and close errors |
-| `backup_index_<timestamp>.json` | Saved designs, per-format status, relative paths, checksums and required folders. Counts show formats written, reused and outstanding. A cancelled scan has no index. |
-| `backup_results_<timestamp>.json` | Actual formats, paths and sizes, version IDs, errors and skipped items. `total_f3z` counts verified assemblies, `total_embedded` counts children stored inside parent packages and `total_requires_f3z` counts assemblies needing manual export |
+| `backup_index_<timestamp>.json` | Saved files, per-format status, relative paths, checksums and required folders. Counts show formats written, reused and outstanding. A cancelled scan has no index. |
+| `backup_results_<timestamp>.json` | Actual formats, paths and sizes, version IDs, errors and skipped items. `total_f3z` counts verified archive files, `total_embedded` counts children stored inside parent packages and `total_requires_f3z` counts assemblies needing manual export |
 
-- **Complete** means every Fusion design in the scan has a verified copy in every requested format. The add-in skips drawings, PDFs and other non-design files. Check each skipped item's `extension` and `reason` in the results. Open a representative F3D in Fusion and check its geometry before relying on the backup.
+- **Complete** means each file in a selected category has all its requested outputs. A project archive can cover several files. Files outside the selection are skipped. Check each skipped item's `extension` and `reason` in the results. Open a representative F3D in Fusion and check its geometry before relying on the backup.
 - To restore an F3Z, use **Upload** in a separate, empty Fusion cloud folder. Wait for processing, open the restored assembly and check the linked components. [Fusion creates cloud copies during import](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_ImportManager_createFusionArchiveImportOptions.htm).
-- **Incomplete** includes missing or partial design exports, inaccessible folders and document close errors. Look for `error`, `errors`, `reason`, `close_error` and `requires_f3z` in the results.
+- **Incomplete** includes missing or partial exports, inaccessible folders and document close errors. Look for `error`, `errors`, `reason`, `close_error` and `requires_f3z` in the results.
 - **Cancelled** counts unprocessed files from the inventory gathered so far. If an exchange file finished before you cancelled an F3Z download, the design counts as partially exported.
-- **No Fusion designs found** means the scan found only non-design files. **No files found** means the selected scope was empty.
+- **No Fusion designs found** means the scan found only non-design files. **No matching files** means the selected categories had no matches. **No files found** means the selected scope was empty.
 - Before publishing the index, the add-in checks each file again. If you cancel during this check, the index marks unchecked copies as outstanding. [Resume the run](#resume-a-run) to verify them in place.
 - A missing results report means the run is unconfirmed. Check disk space and permissions, then [resume the run](#resume-a-run). Keep the previous verified backup until you have checked its replacement.
 
-The add-in exports the saved version identified during the scan. If a different version is open or there are unsaved edits, save or close the affected document and retry. The add-in leaves your open documents alone and only closes unmodified documents it opened itself.
+The add-in exports the saved version identified during the scan. If a different version is open or there are unsaved edits, save or close the affected document and retry. The add-in leaves your open documents alone. Fusion can flag a drawing or electronics tab as modified the instant it opens. The add-in closes its own tabs before waiting for a cloud download and reports unexpected changes.
 
 ## resume a run
 
 1. Switch to the original hub. Check Fusion's **Job Status** for outstanding cloud requests before retrying. Wait for them to finish. A retry may send another export email.
-2. In **Run Backup**, choose **Resume interrupted backup**, then **Choose backup directory**. Pick the dated folder containing the analysis and progress log. Only use a folder you trust. Its inventory determines which designs Fusion will export.
+2. In **Run Backup**, choose **Resume interrupted backup**, then **Choose backup directory**. Pick the dated folder containing the analysis and progress log. Only use a folder you trust. Its inventory determines which files Fusion will export.
 3. Review the file count and formats and click **Back up**. Leave the folder and the active tab alone while Fusion works. You can cancel and resume again.
 4. Check `backup_results_<timestamp>.json`. Reused exports have `reused: true`. Earlier reports and indexes stay in the same folder as `backup_previous_<timestamp>_<number>.json` and `backup_previous_index_<timestamp>_<number>.json`.
 
@@ -116,7 +133,7 @@ Resume uses the original **Backup only if changed** setting and rechecks the ref
 | All files for a design match their recorded SHA-256 checksums | Resume skips opening the design. OBJ materials and textures count too. |
 | A format is missing | Resume requests only the missing format for the inventoried version. A cloud converter that requires the latest version may refuse it. |
 | A file changed, has no checkpoint or has conflicting archive types | The results flag a conflict and the existing output stays in place. Inspect it, move it aside if appropriate, then resume. Move the entire `_OBJ` folder for a mesh. |
-| Fusion stopped twice on the same design | Resume sets its missing formats aside until a pass reaches the end of the inventory, even if another design interrupts the run. Look for `deferred: true`, check the design in Fusion, then resume again. |
+| Fusion stopped twice on the same file | Resume sets its missing formats aside until a pass reaches the end of the inventory, even if another file interrupts the run. Look for `deferred: true`, check the file in Fusion, then resume again. |
 | The original scan missed folders | Resume preserves scan errors. Start a fresh scan to include any omitted designs or later edits. |
 | The scan was cancelled, the inventory changed or no usable log exists | Start a fresh backup. Keep the interrupted run for comparison. |
 

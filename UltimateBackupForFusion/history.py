@@ -1,4 +1,4 @@
-# ABOUTME: Finds matching design versions and formats in sibling Fusion backups.
+# ABOUTME: Finds matching file versions and formats in sibling Fusion backups.
 # ABOUTME: Verifies direct exports against inventory checkpoints before reuse.
 # SPDX-License-Identifier: GPL-3.0-or-later
 from collections import defaultdict
@@ -9,8 +9,8 @@ from .baseline import Baseline
 
 
 def _key(target, selection):
-    if target['extension'] == 'f3d' and all(isinstance(target[field], str) for field in ('id', 'version_id')):
-        return target['id'], target['version_id'], selection
+    if all(isinstance(target[field], str) for field in ('id', 'version_id', 'extension')):
+        return target['id'], target['version_id'], target['extension'], selection
     return None
 
 

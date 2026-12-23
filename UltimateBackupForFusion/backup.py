@@ -10,10 +10,10 @@ from uuid import uuid4
 
 if __package__:
     from .backup_paths import check_directory, DownloadTimeout, publish_export
-    from .export_formats import CLOUD_FORMATS
+    from .export_formats import CLOUD_FORMATS, NON_MODEL_FORMATS
 else:
     from backup_paths import check_directory, DownloadTimeout, publish_export
-    from export_formats import CLOUD_FORMATS
+    from export_formats import CLOUD_FORMATS, NON_MODEL_FORMATS
 
 
 CLOUD_PAUSED = 'A cloud export timed out. Check Fusion Job Status before choosing Resume interrupted backup.'
@@ -60,6 +60,11 @@ def valid_selection(scope, project_id, folder_id):
     return scope in ('all_projects', 'resume')
 
 
+def selected_formats(choices):
+    """Keep each drawing output independently recoverable under one checkbox."""
+    return list(choices) + (['pdf'] if 'drawing' in choices else [])
+
+
 def design_formats(formats, linked):
     """Finish exchange exports before waiting for a cloud archive."""
     extensions = [name for name in formats if name != 'fusion']
@@ -98,7 +103,7 @@ def unfinished_exports(formats, outcomes, error):
 def deferred_exports(formats):
     """Leave an outstanding cloud job alone while continuing with local files."""
     return {name: format_failure(name, CLOUD_PAUSED) for name in formats
-            if name in CLOUD_FORMATS or name == 'f3z'}
+            if name in CLOUD_FORMATS or name in ('f3z', 'drawing', 'electronics')}
 
 
 def export_status(formats):
@@ -116,21 +121,67 @@ def inventory_report(scan, settings):
                 selected_formats=settings['formats'], changed_only=settings.get('changed_only', False))
 
 
+def file_type(extension):
+    """Use the same labels for exported, reused and skipped files."""
+    return {'f3d': 'design', 'f2d': 'drawing'}.get(extension, extension)
+
+
 def skipped_file(extension):
     """Keep the raw extension separate from display labels such as design and drawing."""
     if not extension or extension == 'f3d':
         raise ValueError('Only known non-design files can be skipped.')
-    return dict(status='skipped', extension=extension, file_type='drawing' if extension == 'f2d' else extension,
-                reason='Only Fusion designs can be exported by this command.')
+    return dict(status='skipped', extension=extension, file_type=file_type(extension),
+                reason='File type outside the selected backup categories.')
+
+
+def indirect_file(extension, selections=()):
+    """Defer selected project members and explain intentional exclusions."""
+    if extension in ('fsch', 'fbrd') and 'electronics' in selections:
+        return dict(status='pending', extension=extension, file_type=extension)
+    if extension == 'f3d':
+        return dict(status='skipped', extension=extension, file_type=file_type(extension), unselected=True,
+                    reason='No design formats selected.')
+    result = skipped_file(extension)
+    if any(name in NON_MODEL_FORMATS for name in selections):
+        result['unselected'] = True
+    return result
+
+
+def resolve_electronics(exports, cancelled):
+    """Match schematics and boards after all project archives have been checked."""
+    copies = {}
+    for item in exports:
+        if item.get('extension') != 'fprj':
+            continue
+        archive = item['formats'].get('electronics', {})
+        if archive.get('success'):
+            for version, member in archive.get('members', {}).items():
+                copy = dict(archive, member=member)
+                del copy['members']
+                copies[version] = copy
+
+    for item in exports:
+        if item.get('extension') not in ('fsch', 'fbrd'):
+            continue
+        copy = copies.get(item['version_id'])
+        if not copy or not copy['member'].endswith('.' + item['extension']):
+            error = (InterruptedError('Cancelled before a matching project was verified.') if cancelled else
+                     'No verified project contains this saved version. Check the project links and resume after '
+                     'resolving any project errors. If the project was excluded, include it in a fresh backup.')
+            copy = format_failure('electronics', error)
+        item['formats'] = {'electronics': copy}
+        item['status'] = export_status(item['formats'])
 
 
 def report_results(timestamp, total, exports, cancelled=False, errors=(), scan_errors=()):
     errors = [*errors, *scan_errors]
     counts = Counter(item['status'] for item in exports)
-    excluded = sum(item['status'] == 'skipped' and item.get('extension') not in (None, '', 'f3d')
+    excluded = sum(item['status'] == 'skipped' and (item.get('unselected') or
+                   item.get('extension') not in (None, '', 'f3d'))
                    for item in exports)
     close_errors = sum('close_error' in item for item in exports)
-    assemblies = [item.get('formats', {}).get('f3z', {}) for item in exports]
+    assemblies = [outcome for item in exports for name, outcome in item.get('formats', {}).items()
+                  if name in ('f3z', 'drawing', 'electronics')]
     verified = [item for item in assemblies if item.get('success')]
     embedded = sum(bool(item.get('member')) for item in verified)
     if cancelled:
@@ -163,17 +214,21 @@ def report_results(timestamp, total, exports, cancelled=False, errors=(), scan_e
 
 def result_summary(results):
     """Show design coverage and intentional skips in the completion dialog."""
+    category_selection = any(item.get('unselected') for item in results['exports'])
+    skip_label = 'Files outside selection' if category_selection else 'Non-design files skipped'
     title = {
         'complete': 'Backup complete',
         'incomplete': 'Backup incomplete',
         'empty': 'No Fusion designs found' if results['total_skipped'] else 'No files found',
         'cancelled': 'Backup cancelled'
     }[results['status']]
+    if category_selection and results['status'] == 'empty':
+        title = 'No matching files'
     return (f'{title}\n\n'
             f'Files analyzed: {results["total_files"]}\n'
             f'Fully backed up: {results["total_successful"]}\n'
             f'Partially backed up: {results["total_partial"]}\n'
-            f'Non-design files skipped: {results["total_skipped"]}\n'
+            f'{skip_label}: {results["total_skipped"]}\n'
             f'Failed: {results["total_failed"]}\n'
             f'Unprocessed: {results["total_unprocessed"]}\n')
 

@@ -123,6 +123,12 @@ def check_format_dialog(inputs, additional=()):
     more = inputs.itemById('more_formats')
     check.assertTrue(primary.isExpanded)
     check.assertFalse(more.isExpanded)
+    categories = inputs.itemById('non_models')
+    check.assertEqual(categories.name, 'Include non-model files')
+    check.assertFalse(categories.isExpanded)
+    check.assertEqual([(i.id, i.value) for i in categories.children], [
+        ('format_original', False), ('format_drawing', False),
+        ('format_electronics', False), ('format_library', False)])
     option = inputs.itemById('changed_only')
     check.assertIsNotNone(option)
     check.assertEqual(option.name, 'Backup only if changed')
@@ -155,7 +161,7 @@ def check_resume_dialog(inputs):
     check.assertTrue(inputs.itemById('resume_hint').isVisible)
     check.assertFalse(inputs.itemById('changed_only').isVisible)
     check.assertFalse(inputs.itemById('history_hint').isVisible)
-    for name in ('format_group', 'more_formats', 'more_selected', 'project_dropdown', 'folder_text', 'folder_button'):
+    for name in ('format_group', 'more_formats', 'more_selected', 'non_models', 'project_dropdown', 'folder_text', 'folder_button'):
         check.assertFalse(inputs.itemById(name).isVisible, name)
     for name in ('output_group', 'output_text', 'output_button'):
         check.assertTrue(inputs.itemById(name).isVisible, name)
@@ -779,3 +785,117 @@ def run(context):
     report.write_text(json.dumps(result, indent=2), encoding='utf-8')
     outcome = 'PASS' if result['passed'] else 'FAIL'
     app.log(f'UltimateBackupForFusionCheck {outcome} - {report}')
+
+
+def check_library_safety(library):
+    """Check ownership, cancellation and publication with an unrelated unsaved sketch."""
+    check = TestCase()
+    app = application()
+    check.assertEqual(library.fileExtension.lower(), 'flbr')
+    check.assertEqual(app.documents.count, 1)
+    check.assertFalse(app.activeDocument.isModified or app.activeDocument.isSaved)
+    check.assertEqual(app.userInterface.activeCommand, 'SelectCommand')
+    with backup_command() as entry, tempfile.TemporaryDirectory() as directory, unsaved_sketch(app) as sketch:
+        progress = app.userInterface.createProgressDialog()
+        target = dict(base_path=str(Path(directory) / 'sample'), extension='flbr',
+                      version_id=library.versionId, id=library.id)
+        destination = entry.export_formats.output_path(target['base_path'], 'library')
+        opened = app.documents.open(library, True)
+        check.assertEqual(opened.dataFile.versionId, library.versionId)
+        check.assertFalse(opened.isModified)
+        try:
+            with check.assertRaisesRegex(ValueError, 'Close this file'):
+                with entry.non_models._opened(app, library, [], {}):
+                    check.fail('Backup took ownership of an open library')
+            check.assertIn(opened, list(app.documents))
+        finally:
+            if opened.isValid and not opened.isModified:
+                close_fixture(opened)
+        entry.backup.wait_for_cleanup(False, lambda: entry.check_cancelled(progress))
+        check.assertEqual(app.activeDocument, sketch)
+
+        def staged():
+            return any(Path(directory).glob('*/sample.flbr'))
+
+        def verified(name, path):
+            check.assertEqual(name, 'library')
+            check.assertTrue(path.is_file())
+            check.assertFalse(destination.exists())
+            checkpoints.append(path.read_bytes())
+
+        checkpoints = []
+        progress.show('Checking library backup', 'Checking cancellation and publication', 0, 100)
+        try:
+            for cancel in (True, False):
+                info = dict(formats={})
+                entry.non_models.export(app, library, target, ['library'], info, verified,
+                                        lambda: entry.check_cancelled(progress) or (cancel and staged()), progress)
+                check.assertNotIn('close_error', info)
+                check.assertTrue(progress.isShowing and not progress.wasCancelled)
+                check.assertTrue(sketch.isModified)
+                check.assertEqual(app.activeDocument, sketch)
+                if cancel:
+                    check.assertTrue(info['formats']['library']['cancelled'])
+                    check.assertFalse(destination.exists())
+                    check.assertEqual(checkpoints, [])
+                else:
+                    check.assertTrue(info['formats']['library']['success'])
+                    check.assertEqual(checkpoints, [destination.read_bytes()])
+        finally:
+            progress.hide()
+
+
+def check_non_models(files, destination):
+    """Back up one real PDF, library, drawing and electronics project with its two children."""
+    import adsk.core
+
+    check = TestCase()
+    app = application()
+    check.assertCountEqual([file.fileExtension.lower() for file in files],
+                           ['pdf', 'flbr', 'f2d', 'fprj', 'fsch', 'fbrd'])
+    check.assertEqual(app.documents.count, 1)
+    check.assertFalse(app.activeDocument.isModified or app.activeDocument.isSaved)
+    check.assertEqual(app.userInterface.activeCommand, 'SelectCommand')
+    progress = app.userInterface.createProgressDialog()
+    formats = ['original', 'library', 'drawing', 'pdf', 'electronics']
+    samples = {}
+    items = [dict(name=file.name, id=file.id, extension=file.fileExtension.lower(),
+                  version_number=file.versionNumber, version_id=file.versionId) for file in files]
+    folder = dict(files=items, subfolders=[])
+    with backup_command() as entry, ExitStack() as stack:
+        progress.show('Checking non-model files', 'Preparing sample exports', 0, 100)
+        stack.callback(progress.hide)
+        for stamp, changed in [(STAMP, False), ('20261221_123457', True)]:
+            directory = Path(destination) / stamp
+            directory.mkdir()
+            settings = dict(directory=str(directory), formats=formats, scope='folder', hub_id=app.data.activeHub.id,
+                            changed_only=changed, timestamp=stamp)
+            inventory = dict(projects=[dict(name='Samples', ancestors=[], folders=[folder])],
+                             total_files=len(items), cancelled=False, errors=[], timestamp=stamp)
+            entry.create_pre_export_report(inventory, settings)
+            report = entry.perform_backup(inventory, settings, progress)
+            entry.create_post_export_report(report, settings)
+            check.assertEqual(report['status'], 'complete', report)
+            check.assertEqual(report['total_successful'], 6)
+            check.assertEqual(report['total_written'], 0 if changed else 5)
+            check.assertEqual(report['total_reused'], 5 if changed else 0)
+            check.assertEqual(report['total_embedded'], 2)
+            check.assertEqual(report['total_outstanding'], 0)
+            for item in report['exports']:
+                if item['extension'] == 'f2d':
+                    check.assertEqual(item['file_type'], 'drawing')
+                for name, result in item['formats'].items():
+                    if item['extension'] in ('fsch', 'fbrd'):
+                        check.assertTrue(result['member'].endswith('.' + item['extension']))
+                    else:
+                        path = Path(result['path'])
+                        check.assertTrue(path.is_file())
+                        check.assertEqual(path, samples.setdefault(name, path))
+            check.assertEqual(app.documents.count, 1)
+            check.assertFalse(app.activeDocument.isModified or app.activeDocument.isSaved)
+            if not changed:
+                resumed = entry.resume_backup(str(directory), progress)
+                check.assertEqual(resumed['total_reused'], 5)
+                check.assertEqual(resumed['status'], 'complete')
+        check.assertEqual(set(samples), set(formats))
+        return samples

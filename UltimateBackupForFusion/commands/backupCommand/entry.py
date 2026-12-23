@@ -10,7 +10,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 from ... import assembly_archive, backup, backup_index, backup_paths, cloud_export, config, events
-from ... import export_checks, export_formats, recovery
+from ... import export_checks, export_formats, native_archive, recovery
+from . import non_models
 
 app = adsk.core.Application.get()
 ui = app.userInterface
@@ -97,7 +98,7 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
         ui.messageBox('The previous backup did not start. Select the scope and destination again.', ADDIN_TITLE)
 
     # Set dialog size for better visibility
-    args.command.setDialogInitialSize(480, 540)
+    args.command.setDialogInitialSize(500, 600)
     args.command.okButtonText = 'Back up'
     global selected_folder_id, output_directory
     selected_folder_id = None
@@ -162,6 +163,12 @@ def command_created(args: adsk.core.CommandCreatedEventArgs):
         checkbox = group.children.addBoolValueInput(f'format_{name}', option.label, True, '', option.default)
         checkbox.tooltip = option.tooltip
     more_formats.isExpanded = False
+    categories = inputs.addGroupCommandInput('non_models', 'Include non-model files')
+    for name, option in export_formats.NON_MODEL_FORMATS.items():
+        if name != 'pdf':
+            checkbox = categories.children.addBoolValueInput(f'format_{name}', option.label, True, '', False)
+            checkbox.tooltip = option.tooltip
+    categories.isExpanded = False
     summary = inputs.addTextBoxCommandInput('more_selected', '', ' ', 1, True)
     summary.isFullWidth = True
     summary.isVisible = False
@@ -242,9 +249,11 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
         inputs = changed_input.parentCommand.commandInputs
         options = inputs.itemById('more_formats').children
         names = [option.id.removeprefix('format_').upper() for option in options if option.value]
+        names.extend(option.id.removeprefix('format_').replace('original', 'uploads').title()
+                     for option in inputs.itemById('non_models').children if option.value)
         summary = inputs.itemById('more_selected')
         summary.isVisible = bool(names)
-        summary.numRows = 2 if len(names) > 8 else 1
+        summary.numRows = 1 + len(', '.join(names)) // 50
         summary.text = 'Also exporting ' + ', '.join(names)
         return
 
@@ -265,8 +274,9 @@ def command_input_changed(args: adsk.core.InputChangedEventArgs):
         inputs.itemById('history_hint').isVisible = not resuming and changed.value
         inputs.itemById('format_group').isVisible = not resuming
         inputs.itemById('more_formats').isVisible = not resuming
+        inputs.itemById('non_models').isVisible = not resuming
         inputs.itemById('more_selected').isVisible = not resuming and any(
-            option.value for option in inputs.itemById('more_formats').children
+            option.value for group in ('more_formats', 'non_models') for option in inputs.itemById(group).children
         )
         project_dropdown = inputs.itemById('project_dropdown')
         project_dropdown.isVisible = scope == 'single_project'
@@ -327,7 +337,9 @@ def command_settings(inputs):
     if scope == 'single_project':
         project_id = dropdown_id(inputs.itemById('project_dropdown'), project_ids)
     folder_id = selected_folder_id if scope == 'folder' else None
-    formats = [] if scope == 'resume' else [name for name in FORMATS if inputs.itemById(f'format_{name}').value]
+    formats = [] if scope == 'resume' else backup.selected_formats([
+        name for name in export_formats.ALL_FORMATS if name != 'pdf' and inputs.itemById(f'format_{name}').value
+    ])
     # Check that output directory is specified
     if not output_directory or not backup.valid_selection(scope, project_id, folder_id):
         return None
@@ -420,7 +432,7 @@ def execute_backup(backup_settings):
         if results['total_f3z']:
             msg += f'Verified F3Z archives: {results["total_f3z"]}\n'
         if results['total_embedded']:
-            msg += f'Designs inside parent F3Z archives: {results["total_embedded"]}\n'
+            msg += f'Files inside parent F3Z archives: {results["total_embedded"]}\n'
         msg += backup.format_summary(results)
         if results['total_requires_f3z']:
             msg += (f'\nF3Z archives still needed: {results["total_requires_f3z"]}\n'
@@ -432,7 +444,7 @@ def execute_backup(backup_settings):
         if results.get('conflicts'):
             msg += f'\nExisting outputs left untouched: {results["conflicts"]}. Check the results report.\n'
         if results.get('deferred_designs'):
-            msg += f'\nDesigns deferred after repeated interruptions: {results["deferred_designs"]}.\n'
+            msg += f'\nFiles deferred after repeated interruptions: {results["deferred_designs"]}.\n'
         if results.get('staging_folders'):
             msg += f'\nTemporary folders left in place: {len(results["staging_folders"])}. See the report.\n'
         if results.get('scan_cancelled') and not results['total_scan_errors']:
@@ -631,6 +643,7 @@ def export_inventory(run, progressDialog):
     errors = []
     total = len(run.targets)
     conflicts = 0
+    pending_members = []
     declined = confirmed = False
     original = app.activeDocument
     try:
@@ -643,7 +656,7 @@ def export_inventory(run, progressDialog):
             # Update progress dialog
             progressDialog.message = f'Processing: {target["name"]} ({current}/{total})'
             remaining, prior = [], {}
-            if target['extension'] == 'f3d':
+            if export_formats.for_file(run.formats, target['extension']):
                 remaining, prior = run.remaining(current, target)
                 if check_cancelled(progressDialog):
                     break
@@ -667,9 +680,23 @@ def export_inventory(run, progressDialog):
             def verified(name, path):
                 run.verified(current, target, name, path)
 
-            outcome = export_file(target, remaining, progressDialog, cloud_paused, prior, verified)
+            outcome = export_file(target, remaining, progressDialog, cloud_paused, prior, verified, run.formats)
+            project = outcome['formats'].get('electronics')
+            if project and project['success']:
+                if project.get('reused'):
+                    try:
+                        project['members'] = native_archive.verify_archive(
+                            project['path'], 'fprj', target['version_id'], None)
+                    except (OSError, ValueError) as error:
+                        outcome['formats']['electronics'] = backup.format_failure('electronics', error)
+                        outcome['status'] = 'failed'
+                else:
+                    project['files'] = run.exports[current, 'electronics']['files']
             exports.append(outcome)
-            run.finish(current, target, outcome)
+            if outcome['status'] == 'pending':
+                pending_members.append((current, target, outcome))
+            else:
+                run.finish(current, target, outcome)
             if any(item.get('timed_out') for item in outcome['formats'].values()):
                 cloud_paused = True
                 errors.append(backup.CLOUD_PAUSED)
@@ -687,6 +714,13 @@ def export_inventory(run, progressDialog):
             except Exception as error:
                 errors.append(f'Could not reactivate the original document: {error}')
 
+    if 'electronics' in run.formats:
+        backup.resolve_electronics(exports, declined or progressDialog.wasCancelled)
+        try:
+            for index, target, outcome in pending_members:
+                run.finish(index, target, outcome)
+        except recovery.CheckpointError as error:
+            errors.append(str(error))
     results = backup.report_results(
         run.analysis['timestamp'], total, exports,
         declined or progressDialog.wasCancelled, errors, scan_errors=run.analysis['errors']
@@ -705,7 +739,7 @@ def export_inventory(run, progressDialog):
     return results
 
 
-def export_file(target, formats, progressDialog, cloud_paused=False, prior=None, verified=None):
+def export_file(target, formats, progressDialog, cloud_paused=False, prior=None, verified=None, selections=()):
     """Export the inventoried version and preserve every user-owned document."""
     export_info = {
         'project': target['project'],
@@ -716,9 +750,9 @@ def export_file(target, formats, progressDialog, cloud_paused=False, prior=None,
         'version_number': target['version_number'],
         'formats': dict(prior or {})
     }
-    # Handle drawings - skip them
-    if target['extension'] != 'f3d':
-        export_info.update(backup.skipped_file(target['extension']))
+    export_info['extension'] = target['extension']
+    if not formats and not prior:
+        export_info.update(backup.indirect_file(target['extension'], selections))
         return export_info
 
     doc = None
@@ -726,7 +760,7 @@ def export_file(target, formats, progressDialog, cloud_paused=False, prior=None,
     linked = False
     remaining = formats
     outcomes = export_info['formats']
-    export_info['file_type'] = 'design'
+    export_info['file_type'] = backup.file_type(target['extension'])
     if not formats:
         export_info['status'] = backup.export_status(outcomes)
         return export_info
@@ -737,6 +771,18 @@ def export_file(target, formats, progressDialog, cloud_paused=False, prior=None,
             raise ValueError('The analyzed version is unavailable.')
         if not data_file.isComplete:
             raise ValueError('Fusion is still processing this version. Retry when the upload completes.')
+
+        if data_file.fileExtension.lower() != target['extension']:
+            raise ValueError('The file type does not match the saved inventory.')
+        if target['extension'] != 'f3d':
+            if cloud_paused:
+                outcomes.update(backup.deferred_exports(remaining))
+                remaining = [name for name in remaining if name not in outcomes]
+            if remaining:
+                non_models.export(app, data_file, target, remaining, export_info, verified,
+                                  lambda: check_cancelled(progressDialog), progressDialog)
+            export_info['status'] = backup.export_status(outcomes)
+            return export_info
 
         try:
             linked = data_file.hasChildReferences
