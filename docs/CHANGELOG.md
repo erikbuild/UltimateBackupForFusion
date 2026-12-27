@@ -8,6 +8,9 @@
 ### changed
 - installation: [version 1.3.0](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.3.0) includes the toolbar panel option in the [add-in ZIP](https://github.com/erikbuild/UltimateBackupForFusion/releases/download/v1.3.0/UltimateBackupForFusion-1.3.0.zip). An update replaces `config.json`, so set the option again afterwards.
 
+### fixed
+- ribbon: **Run Backup** stays unpinned in the shared panel once someone unpins it. The add-in used to pin it again every time Fusion started. An update may still pin it again.
+
 ## 2026-12-23
 
 ### added

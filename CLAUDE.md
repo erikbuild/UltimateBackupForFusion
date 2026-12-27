@@ -69,14 +69,14 @@ UltimateBackupForFusion/
 
 All commands follow a standard pattern (see `commands/backupCommand/entry.py`):
 
-1. **start()** registers Run Backup in the Ultimate Backup panel on the Design workspace's Utilities tab, or in the panel on the Solid tab that `config.json` asks for
+1. **start()** registers Run Backup in the Ultimate Backup panel on the Design workspace's Utilities tab, or in the panel on the Solid tab that `config.json` asks for. The button is pinned unless someone unpinned it
 2. **command_created()**: Builds the command dialog/UI inputs, connects event handlers
 3. **Event handlers**:
    - `command_execute()` queues the selection for `run_backup()` after the command transaction ends
    - `command_input_changed()`: React to UI input changes
    - `command_validate_input()`: Validate inputs before allowing OK button
    - `command_destroy()`: Cleanup when command terminates
-4. **stop()** closes the Run Backup dialog if active, unregisters the custom event and removes the button, empty panel and command definition
+4. **stop()** closes the Run Backup dialog if active, unregisters the custom event, notes whether the button is unpinned and removes the button, empty panel and command definition
 
 ### Event Handler Management
 
@@ -121,6 +121,7 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
 - `config.json`: Where people choose the toolbar panel. When the file is missing or unusable, the button stays on the Utilities tab and the log says why.
   - `use_custom_panel`: Moves the button to a panel on the Solid tab (off by default)
   - `panel_id` and `panel_name`: Identify that panel. Add-ins with the same `panel_id` share it.
+- `<command id>.unpinned`: An empty file that shutdown leaves in the install folder while the button is unpinned. Startup then leaves it unpinned.
 
 ## Adding New Commands
 

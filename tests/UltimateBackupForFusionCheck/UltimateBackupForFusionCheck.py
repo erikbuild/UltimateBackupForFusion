@@ -188,6 +188,9 @@ def check_blocked_start():
 
 def check_button_place():
     """Start a copy of the install folder with each panel setting and find Run Backup on the ribbon."""
+    import adsk
+    import time
+
     check_ribbon(running=False)
     check = TestCase()
     ui = application().userInterface
@@ -206,13 +209,21 @@ def check_button_place():
                 entry.stop()
         check_ribbon(running=False)
 
+    def let_fusion_take_note():
+        """Process events for as long as Fusion needs to act on a changed pin, and longer."""
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            adsk.doEvents()
+
     def remove_panel():
         panel = workspace.toolbarPanels.itemById(panel_id)
         if panel:
             panel.deleteMe()
 
     with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
-        installed = Path(shutil.copytree(ADDIN, Path(folder) / ADDIN.name))
+        # The checkout holds this file while its own button is unpinned.
+        installed = Path(shutil.copytree(ADDIN, Path(folder) / ADDIN.name,
+                                         ignore=shutil.ignore_patterns('*.unpinned')))
         settings = installed / 'config.json'
         with started(installed):
             check_ribbon()
@@ -245,7 +256,23 @@ def check_button_place():
         with started(installed):
             check.assertIsNotNone(solid_panels.itemById(panel_id).controls.itemById(command_id))
         check.assertIsNone(workspace.toolbarPanels.itemById(panel_id), 'Empty panel left on Solid')
-    print('PASS - Run Backup follows config.json')
+
+        # Fusion always keeps one button pinned in a panel, so Run Backup can only be unpinned beside another one.
+        panel = solid_panels.add(panel_id, 'BACKUP CHECK')
+        beside = panel.controls.addCommand(neighbor)
+        beside.isPromoted = True
+        for pinned in (False, True, False):
+            with started(installed):
+                panel.controls.itemById(command_id).isPromoted = pinned
+            with started(installed):
+                let_fusion_take_note()
+                button = panel.controls.itemById(command_id)
+                check.assertEqual(button.isPromoted, pinned, 'The next start undid what someone did in the toolbar')
+                check.assertTrue(button.isPromotedByDefault)
+        beside.isPromoted = False  # It has no icon, so Fusion lets it be and forgets the panel's pins.
+        let_fusion_take_note()
+        beside.deleteMe()
+    print('PASS - Run Backup follows config.json and stays as someone pinned it')
 
 
 def close_fixture(document):

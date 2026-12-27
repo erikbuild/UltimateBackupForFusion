@@ -37,6 +37,7 @@ xcuserdata/
 # ── local state ──
 .claude/settings.local.json
 .claude/config-audit.log
+*.unpinned
 
 # ── editor and os ──
 UltimateBackupForFusion/.vscode/

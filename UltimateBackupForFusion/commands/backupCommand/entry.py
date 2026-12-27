@@ -43,6 +43,9 @@ PANEL_BESIDE_ID = 'SolidScriptsAddinsPanel'
 CUSTOM_PANEL_TAB_ID = 'SolidTab'
 PANEL_SETTINGS_PATH = Path(__file__).resolve().parents[2] / 'config.json'
 
+# This file exists while the user has the button unpinned
+UNPINNED_PATH = PANEL_SETTINGS_PATH.with_name(f'{CMD_ID}.unpinned')
+
 # The panel that holds the button while the add-in runs
 button_panel_id = PANEL_ID
 
@@ -87,6 +90,18 @@ def find_or_create_panel():
     return panels.itemById(PANEL_ID) or panels.add(PANEL_ID, PANEL_NAME, PANEL_BESIDE_ID, False)
 
 
+def remember_pin(control):
+    """Keep for the next start whether the user has the button pinned."""
+    try:
+        if control.isPromoted:
+            UNPINNED_PATH.unlink(missing_ok=True)
+        else:
+            UNPINNED_PATH.touch()
+    except OSError:
+        # A folder that can't be written must not keep the add-in from stopping.
+        events.handle_error('remembering the unpinned button')
+
+
 def start():
     """Executed when add-in is run."""
     global button_panel_id
@@ -98,7 +113,7 @@ def start():
     button_panel_id = panel.id
     control = panel.controls.addCommand(cmd_def)
     control.isPromotedByDefault = IS_PROMOTED
-    control.isPromoted = IS_PROMOTED
+    control.isPromoted = IS_PROMOTED and not UNPINNED_PATH.exists()
 
 
 def stop():
@@ -113,6 +128,7 @@ def stop():
     command_definition = ui.commandDefinitions.itemById(CMD_ID)
 
     if command_control:
+        remember_pin(command_control)
         command_control.deleteMe()
     if panel and panel.controls.count == 0:
         panel.deleteMe()

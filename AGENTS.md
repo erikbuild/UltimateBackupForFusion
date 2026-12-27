@@ -162,6 +162,14 @@ decisions.
 
 <!-- add entries below -->
 
+- 2026-12-27 - Fusion 2707.1.38 on macOS stores only which buttons are pinned
+  in each panel, so at startup an unpinned button looks like a new one. Leave
+  a note at shutdown instead, where `isPromoted` still read right while Fusion
+  quit. In a panel whose buttons have icons, Fusion also keeps at least one of
+  them pinned. After the last one was unpinned, it pinned the first button on
+  the next event. Run Backup is alone in its own group, so it can only be
+  unpinned in a shared panel.
+
 - 2026-12-23 - On macOS, Fusion 2707.1.38 logged 16 HTTP 429 responses
   to folder content reads across two hub scans. Python reported ten
   `InternalValidationError : status.isOk() && files` failures and six
