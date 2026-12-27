@@ -118,7 +118,7 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
   - `DEBUG`: Controls logging verbosity
   - `ADDIN_NAME`: Auto-derived from directory name
   - `COMPANY_NAME`: Used in unique ID generation
-- `config.json`: Where people choose the toolbar panel. A missing or invalid file means the Utilities tab.
+- `config.json`: Where people choose the toolbar panel. When the file is missing or unusable, the button stays on the Utilities tab and the log says why.
   - `use_custom_panel`: Moves the button to a panel on the Solid tab (off by default)
   - `panel_id` and `panel_name`: Identify that panel. Add-ins with the same `panel_id` share it.
 

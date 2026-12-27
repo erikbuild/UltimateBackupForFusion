@@ -63,22 +63,26 @@ pending_backup = backup.PendingBackup()
 backup_running = False
 
 
-def load_panel_settings():
-    """Read the panel settings. The button stays on Utilities when the file is missing or invalid."""
+def find_or_create_custom_panel(tabs):
+    """Return the panel on Solid that the settings file asks for. None keeps the button on Utilities."""
     try:
-        return json.loads(PANEL_SETTINGS_PATH.read_text(encoding='utf-8'))
-    except (FileNotFoundError, ValueError):
-        return {}
+        settings = json.loads(PANEL_SETTINGS_PATH.read_text(encoding='utf-8'))
+        if settings.get('use_custom_panel'):
+            panels = tabs.itemById(CUSTOM_PANEL_TAB_ID).toolbarPanels
+            panel_id = settings.get('panel_id', 'CustomPlugins_Panel')
+            return panels.itemById(panel_id) or panels.add(panel_id, settings.get('panel_name', 'ERIKBUILD'))
+    except Exception:
+        # An unusable settings file must not take the backup button away.
+        events.handle_error('toolbar panel selection')
+    return None
 
 
 def find_or_create_panel():
-    """Return the panel for the button, on Utilities unless the settings ask for one on Solid."""
-    settings = load_panel_settings()
+    """Return the panel for the button, on Utilities unless the settings file asks for one on Solid."""
     tabs = ui.workspaces.itemById(WORKSPACE_ID).toolbarTabs
-    if settings.get('use_custom_panel'):
-        panels = tabs.itemById(CUSTOM_PANEL_TAB_ID).toolbarPanels
-        panel_id = settings.get('panel_id', 'CustomPlugins_Panel')
-        return panels.itemById(panel_id) or panels.add(panel_id, settings.get('panel_name', 'ERIKBUILD'))
+    custom_panel = find_or_create_custom_panel(tabs)
+    if custom_panel:
+        return custom_panel
     panels = tabs.itemById(TAB_ID).toolbarPanels
     return panels.itemById(PANEL_ID) or panels.add(PANEL_ID, PANEL_NAME, PANEL_BESIDE_ID, False)
 

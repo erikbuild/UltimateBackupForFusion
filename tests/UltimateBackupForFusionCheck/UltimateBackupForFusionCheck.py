@@ -8,7 +8,8 @@ import struct
 import sys
 import tempfile
 import traceback
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest import TestCase
 from zipfile import ZipFile
@@ -215,9 +216,13 @@ def check_button_place():
         settings = installed / 'config.json'
         with started(installed):
             check_ribbon()
-        settings.write_text('{"use_custom_panel": true,', encoding='utf-8')
-        with started(installed):
-            check_ribbon()
+        for unusable in ('{"use_custom_panel": true,', 'null', '{"use_custom_panel": true, "panel_id": null}', None):
+            settings.unlink()
+            if unusable:
+                settings.write_text(unusable, encoding='utf-8')
+            with redirect_stdout(StringIO()) as log, started(installed):
+                check_ribbon()
+            check.assertIn('toolbar panel selection', log.getvalue(), unusable)
 
         settings.write_text(json.dumps({'use_custom_panel': True, 'panel_id': panel_id,
                                         'panel_name': 'BACKUP CHECK'}), encoding='utf-8')
