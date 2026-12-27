@@ -6,6 +6,7 @@
 - ribbon: set `use_custom_panel` to `true` in `config.json` to move **Run Backup** to a panel on **Solid** that several add-ins can share. The option is off by default, so the button stays in **Ultimate Backup** on **Utilities**. It also stays there if the file has a mistake, and Fusion's log names the problem.
 
 ### changed
+- installation: [version 1.3.1](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.3.1) includes the fix for the unpinned button in the [add-in ZIP](https://github.com/erikbuild/UltimateBackupForFusion/releases/download/v1.3.1/UltimateBackupForFusion-1.3.1.zip).
 - installation: [version 1.3.0](https://github.com/erikbuild/UltimateBackupForFusion/releases/tag/v1.3.0) includes the toolbar panel option in the [add-in ZIP](https://github.com/erikbuild/UltimateBackupForFusion/releases/download/v1.3.0/UltimateBackupForFusion-1.3.0.zip). An update replaces `config.json`, so set the option again afterwards.
 
 ### fixed
