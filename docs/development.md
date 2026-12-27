@@ -17,7 +17,7 @@ The Fusion check logs a pass or failure and the location of `UltimateBackupForFu
 
 ### ribbon and events
 
-With the add-in running, check that **Run Backup** appears once, immediately after **Add-Ins** on **Utilities**, and is visible by default.
+With the add-in running and `use_custom_panel` off, check that **Run Backup** appears once, immediately after **Add-Ins** on **Utilities**, and is visible by default.
 
 ```python
 import runpy; checks = runpy.run_path('/path/to/tests/UltimateBackupForFusionCheck/UltimateBackupForFusionCheck.py'); checks['check_ribbon']()
@@ -25,7 +25,7 @@ import runpy; checks = runpy.run_path('/path/to/tests/UltimateBackupForFusionChe
 
 Run `checks['check_events']()` to test event handling alone. The add-in callback should stop after cleanup while the dialog callback still receives the second event.
 
-Stop the add-in in **Scripts and Add-Ins** and run `checks['check_blocked_start']()`. It checks that the dialog, button, empty group and command definition are gone, then temporarily reserves the command ID to verify that a failed start leaves no group. Start the add-in again, wait for the ribbon button to appear and repeat `checks['check_ribbon']()`. Each check prints **PASS** on success.
+Stop the add-in in **Scripts and Add-Ins** and run `checks['check_blocked_start']()`. It checks that the dialog, button, empty group and command definition are gone, then temporarily reserves the command ID to verify that a failed start leaves no group. While the add-in is stopped, `checks['check_button_place']()` starts a temporary copy of it with each panel setting in `config.json` and finds the button. Start the add-in again, wait for the ribbon button to appear and repeat `checks['check_ribbon']()`. Each check prints **PASS** on success.
 
 To test shutdown with the dialog open, click **Run Backup** and leave the dialog open. Stop the add-in from the Python console using its `Script` object's `stop()` method, then run `checks['check_ribbon'](False)`. Restart the add-in and confirm you can open and cancel the dialog.
 
@@ -100,6 +100,7 @@ Paths in this table are relative to the [install folder](../UltimateBackupForFus
 | path | purpose |
 |---|---|
 | `UltimateBackupForFusion.py` | start and stop the add-in |
+| `config.json` | toolbar panel for the button |
 | `commands/backupCommand/entry.py` | Fusion dialog, cloud inventory and document lifecycle |
 | `backup.py` | scope validation, outcome totals and JSON reports |
 | `recovery.py` | progress checkpoints, inventory validation and file checks before resuming |

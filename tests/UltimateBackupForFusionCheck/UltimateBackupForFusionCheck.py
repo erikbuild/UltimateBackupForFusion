@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import math
+import shutil
 import struct
 import sys
 import tempfile
@@ -14,11 +15,11 @@ from zipfile import ZipFile
 
 
 STAMP = '20261221_123456'
+ADDIN = Path(__file__).resolve().parents[2] / 'UltimateBackupForFusion'
 
 
-def addin_spec():
+def addin_spec(root=ADDIN):
     """Locate the installable package without starting Fusion."""
-    root = Path(__file__).resolve().parents[2] / 'UltimateBackupForFusion'
     return importlib.util.spec_from_file_location(
         '_UltimateBackupForFusionCheckAddin', root / 'UltimateBackupForFusion.py',
         submodule_search_locations=[str(root)]
@@ -26,9 +27,9 @@ def addin_spec():
 
 
 @contextmanager
-def backup_command():
-    """Load the checkout without sharing modules with a running add-in."""
-    spec = addin_spec()
+def backup_command(root=ADDIN):
+    """Load the checkout or a copy of it without sharing modules with a running add-in."""
+    spec = addin_spec(root)
     name = spec.name
     package = importlib.util.module_from_spec(spec)
     try:
@@ -182,6 +183,64 @@ def check_blocked_start():
         finally:
             entry.stop()
     print('PASS - blocked start left no group')
+
+
+def check_button_place():
+    """Start a copy of the install folder with each panel setting and find Run Backup on the ribbon."""
+    check_ribbon(running=False)
+    check = TestCase()
+    ui = application().userInterface
+    workspace = ui.workspaces.itemById('FusionSolidEnvironment')
+    solid_panels = workspace.toolbarTabs.itemById('SolidTab').toolbarPanels
+    command_id = 'erikbuild_UltimateBackupForFusion_backupCmd'
+    panel_id = 'UltimateBackupForFusionCheck_panel'
+
+    @contextmanager
+    def started(installed):
+        with backup_command(installed) as entry:
+            try:
+                entry.start()
+                yield
+            finally:
+                entry.stop()
+        check_ribbon(running=False)
+
+    def remove_panel():
+        panel = workspace.toolbarPanels.itemById(panel_id)
+        if panel:
+            panel.deleteMe()
+
+    with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+        installed = Path(shutil.copytree(ADDIN, Path(folder) / ADDIN.name))
+        settings = installed / 'config.json'
+        with started(installed):
+            check_ribbon()
+        settings.write_text('{"use_custom_panel": true,', encoding='utf-8')
+        with started(installed):
+            check_ribbon()
+
+        settings.write_text(json.dumps({'use_custom_panel': True, 'panel_id': panel_id,
+                                        'panel_name': 'BACKUP CHECK'}), encoding='utf-8')
+        neighbor = ui.commandDefinitions.addButtonDefinition(f'{panel_id}_neighbor', 'Neighbor', 'Another add-in')
+        stack.callback(neighbor.deleteMe)
+        stack.callback(remove_panel)
+        with started(installed):
+            panel = solid_panels.itemById(panel_id)
+            check.assertIsNotNone(panel, 'The chosen panel is missing from Solid')
+            check.assertEqual(panel.name, 'BACKUP CHECK')
+            button = panel.controls.itemById(command_id)
+            check.assertTrue(button.isPromoted)
+            check.assertTrue(button.isPromotedByDefault)
+            matches = [found.id for found in workspace.toolbarPanels if found.controls.itemById(command_id)]
+            check.assertEqual(matches, [panel_id])
+            check.assertIsNone(workspace.toolbarPanels.itemById(f'{command_id}_panel'), 'Empty group on Utilities')
+            panel.controls.addCommand(neighbor)
+        check.assertEqual([control.id for control in panel.controls], [neighbor.id])
+        panel.controls.itemById(neighbor.id).deleteMe()
+        with started(installed):
+            check.assertIsNotNone(solid_panels.itemById(panel_id).controls.itemById(command_id))
+        check.assertIsNone(workspace.toolbarPanels.itemById(panel_id), 'Empty panel left on Solid')
+    print('PASS - Run Backup follows config.json')
 
 
 def close_fixture(document):

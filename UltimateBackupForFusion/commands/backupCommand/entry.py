@@ -2,6 +2,7 @@
 # ABOUTME: Exports saved versions to local files and reports every outcome.
 import adsk.core
 import adsk.fusion
+import json
 import os
 import shutil
 import subprocess
@@ -38,6 +39,13 @@ PANEL_ID = f'{CMD_ID}_panel'
 PANEL_NAME = 'Ultimate Backup'
 PANEL_BESIDE_ID = 'SolidScriptsAddinsPanel'
 
+# People can move the button to a panel on this tab through the settings file
+CUSTOM_PANEL_TAB_ID = 'SolidTab'
+PANEL_SETTINGS_PATH = Path(__file__).resolve().parents[2] / 'config.json'
+
+# The panel that holds the button while the add-in runs
+button_panel_id = PANEL_ID
+
 # Resource location for command icons
 ICON_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'resources', '')
 
@@ -55,18 +63,35 @@ pending_backup = backup.PendingBackup()
 backup_running = False
 
 
+def load_panel_settings():
+    """Read the panel settings. The button stays on Utilities when the file is missing or invalid."""
+    try:
+        return json.loads(PANEL_SETTINGS_PATH.read_text(encoding='utf-8'))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def find_or_create_panel():
+    """Return the panel for the button, on Utilities unless the settings ask for one on Solid."""
+    settings = load_panel_settings()
+    tabs = ui.workspaces.itemById(WORKSPACE_ID).toolbarTabs
+    if settings.get('use_custom_panel'):
+        panels = tabs.itemById(CUSTOM_PANEL_TAB_ID).toolbarPanels
+        panel_id = settings.get('panel_id', 'CustomPlugins_Panel')
+        return panels.itemById(panel_id) or panels.add(panel_id, settings.get('panel_name', 'ERIKBUILD'))
+    panels = tabs.itemById(TAB_ID).toolbarPanels
+    return panels.itemById(PANEL_ID) or panels.add(PANEL_ID, PANEL_NAME, PANEL_BESIDE_ID, False)
+
+
 def start():
     """Executed when add-in is run."""
-    workspace = ui.workspaces.itemById(WORKSPACE_ID)
-    panels = workspace.toolbarTabs.itemById(TAB_ID).toolbarPanels
-
+    global button_panel_id
     cmd_def = ui.commandDefinitions.addButtonDefinition(CMD_ID, CMD_NAME, CMD_Description, ICON_FOLDER)
     events.add_handler(cmd_def.commandCreated, command_created)
     events.add_handler(app.registerCustomEvent(BACKUP_EVENT), run_backup)
 
-    panel = panels.itemById(PANEL_ID)
-    if not panel:
-        panel = panels.add(PANEL_ID, PANEL_NAME, PANEL_BESIDE_ID, False)
+    panel = find_or_create_panel()
+    button_panel_id = panel.id
     control = panel.controls.addCommand(cmd_def)
     control.isPromotedByDefault = IS_PROMOTED
     control.isPromoted = IS_PROMOTED
@@ -79,7 +104,7 @@ def stop():
         ui.terminateActiveCommand()
     app.unregisterCustomEvent(BACKUP_EVENT)
     workspace = ui.workspaces.itemById(WORKSPACE_ID)
-    panel = workspace.toolbarPanels.itemById(PANEL_ID)
+    panel = workspace.toolbarPanels.itemById(button_panel_id)
     command_control = panel.controls.itemById(CMD_ID) if panel else None
     command_definition = ui.commandDefinitions.itemById(CMD_ID)
 

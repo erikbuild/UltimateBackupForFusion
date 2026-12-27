@@ -33,6 +33,7 @@ UltimateBackupForFusion/
 ├── UltimateBackupForFusion.manifest # Fusion registration and version
 ├── AddInIcon.svg                  # Scripts and Add-Ins icon
 ├── UltimateBackupForFusion.py       # Main entry point (run/stop)
+├── config.json                    # Optional toolbar panel for the button
 ├── config.py                      # Global configuration (DEBUG, ADDIN_NAME, etc.)
 ├── backup.py                      # Selection and results
 ├── recovery.py                    # Progress log and export checksums
@@ -68,7 +69,7 @@ UltimateBackupForFusion/
 
 All commands follow a standard pattern (see `commands/backupCommand/entry.py`):
 
-1. **start()** registers Run Backup in the Ultimate Backup panel on the Design workspace's Utilities tab
+1. **start()** registers Run Backup in the Ultimate Backup panel on the Design workspace's Utilities tab, or in the panel on the Solid tab that `config.json` asks for
 2. **command_created()**: Builds the command dialog/UI inputs, connects event handlers
 3. **Event handlers**:
    - `command_execute()` queues the selection for `run_backup()` after the command transaction ends
@@ -117,6 +118,9 @@ The backup command (`commands/backupCommand/entry.py`) runs on Fusion's main thr
   - `DEBUG`: Controls logging verbosity
   - `ADDIN_NAME`: Auto-derived from directory name
   - `COMPANY_NAME`: Used in unique ID generation
+- `config.json`: Where people choose the toolbar panel. A missing or invalid file means the Utilities tab.
+  - `use_custom_panel`: Moves the button to a panel on the Solid tab (off by default)
+  - `panel_id` and `panel_name`: Identify that panel. Add-ins with the same `panel_id` share it.
 
 ## Adding New Commands
 

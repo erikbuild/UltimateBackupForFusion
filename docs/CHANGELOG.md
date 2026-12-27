@@ -1,5 +1,10 @@
 # changelog
 
+## 2026-12-27
+
+### added
+- ribbon: set `use_custom_panel` to `true` in `config.json` to move **Run Backup** to a panel on **Solid** that several add-ins can share. The option is off by default, so the button stays in **Ultimate Backup** on **Utilities**.
+
 ## 2026-12-23
 
 ### added

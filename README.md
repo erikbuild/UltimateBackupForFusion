@@ -36,6 +36,8 @@ Use an up-to-date Autodesk Fusion with the [cloud folder picker](https://help.au
 2. Check that `UltimateBackupForFusion.manifest` and `UltimateBackupForFusion.py` sit together directly inside `AddIns/UltimateBackupForFusion/`. Keep the whole folder intact, including `LICENSE` and `NOTICE`.
 3. In Fusion, open **Design > Utilities > Add-Ins > Scripts and Add-Ins**. Select **UltimateBackupForFusion** under **Add-Ins** and click **Run**. Enable **Run on Startup** to keep the button available whenever you open Fusion.
 
+To put the button in its own toolbar panel instead, **ERIKBUILD** on the **Solid** tab, set `use_custom_panel` to `true` in `UltimateBackupForFusion/config.json` and restart the add-in. An update replaces that file, so set it again afterwards.
+
 <details>
 <summary>Upgrading or running from a checkout?</summary>
 

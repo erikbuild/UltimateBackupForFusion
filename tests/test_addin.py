@@ -54,6 +54,11 @@ class FusionInstallation(unittest.TestCase):
         self.assertTrue(icon.findall('.//{*}path'))
         self.assertFalse(icon.findall('.//{*}image'))
 
+    def test_button_stays_on_utilities_until_someone_turns_the_panel_option_on(self):
+        settings = json.loads((ADDIN / 'config.json').read_text(encoding='utf-8'))
+        self.assertEqual(settings, {'use_custom_panel': False, 'panel_id': 'CustomPlugins_Panel',
+                                    'panel_name': 'ERIKBUILD'})
+
     def test_install_folder_is_self_contained(self):
         with TemporaryDirectory() as destination:
             installed = shutil.copytree(
